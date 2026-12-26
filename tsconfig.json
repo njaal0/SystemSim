@@ -1,0 +1,10 @@
+{
+  // Solution file: `tsc -b` checks every project listed here.
+  "files": [],
+  "references": [
+    { "path": "./tsconfig.engine.json" },
+    { "path": "./tsconfig.engine-test.json" },
+    { "path": "./tsconfig.app.json" },
+    { "path": "./tsconfig.node.json" }
+  ]
+}

@@ -1,0 +1,103 @@
+import { describe, expect, it } from "vitest";
+
+import { database, DatabaseConfigSchema, type DatabaseConfig, type DatabaseState } from "./database.ts";
+import type { ComponentHealth, Rates } from "./types.ts";
+
+const UP: ComponentHealth = { status: "up", factor: 1 };
+const DOWN: ComponentHealth = { status: "down", factor: 1 };
+/** 2 cores; reads 5 ms, writes 20 ms. */
+const config = DatabaseConfigSchema.parse({ cores: 2, serviceTimeMs: { read: 5, write: 20 }, timeoutMs: 1000 });
+
+function step(arrivals: Rates, health: ComponentHealth = UP, cfg: DatabaseConfig = config) {
+  return database.step({ config: cfg, state: database.initialState(cfg), health, arrivals, tickSeconds: 1 });
+}
+
+describe("database", () => {
+  it("serves below capacity and forwards nothing", () => {
+    const result = step({ read: 100, write: 20 });
+    expect(result.served.read).toBeCloseTo(100, 3);
+    expect(result.served.write).toBeCloseTo(20, 3);
+    expect(result.forwarded).toEqual({ read: 0, write: 0 });
+  });
+
+  it("uses the arrival-weighted mean service time", () => {
+    // S = (100·5 + 20·20) / 120 = 7.5 ms, capacity = 2 / 0.0075 ≈ 266.7 rps.
+    const result = step({ read: 100, write: 20 });
+    expect(result.utilisation).toBeCloseTo(120 / (2000 / 7.5), 9);
+  });
+
+  it("splits served and failed in proportion to arrivals when overloaded", () => {
+    const result = step({ read: 500, write: 500 });
+    expect(result.served.read).toBeCloseTo(result.served.write, 6);
+    expect(result.failed.read).toBeCloseTo(result.failed.write, 6);
+    expect(result.failed.read).toBeGreaterThan(0);
+  });
+
+  it("serves a write backlog at write speed after the mix shifts to reads", () => {
+    // 1 core: writes take 20 ms (50 rps), reads 5 ms (200 rps).
+    const oneCore = DatabaseConfigSchema.parse({ cores: 1, serviceTimeMs: { read: 5, write: 20 } });
+    const run = (arrivals: Rates, state: DatabaseState) =>
+      database.step({ config: oneCore, state, health: UP, arrivals, tickSeconds: 1 });
+
+    // Tick 1: 200 writes/s against 50/s of capacity leaves about 150 writes queued.
+    const tick1 = run({ read: 0, write: 200 }, database.initialState(oneCore));
+    expect(tick1.backlog).toBeGreaterThan(145);
+    expect(tick1.state.backlogReadShare).toBe(0);
+
+    // Tick 2: only 10 reads/s arrive. The queue is still almost all writes, so
+    // it serves about 50 rps, almost all of them writes.
+    const tick2 = run({ read: 10, write: 0 }, tick1.state);
+    expect(tick2.served.read).toBeLessThanOrEqual(10);
+    expect(tick2.served.read).toBeLessThan(5);
+    expect(tick2.served.write).toBeGreaterThan(45);
+    expect(tick2.served.read + tick2.served.write).toBeLessThan(55);
+
+    // About 3 s of write work: still queued after tick 3, gone after tick 5.
+    const tick3 = run({ read: 0, write: 0 }, tick2.state);
+    const tick4 = run({ read: 0, write: 0 }, tick3.state);
+    const tick5 = run({ read: 0, write: 0 }, tick4.state);
+    expect(tick3.backlog).toBeGreaterThan(40);
+    expect(tick4.backlog).toBeLessThan(10);
+    expect(tick5.backlog).toBe(0);
+    // Per class, every queued write and every arriving read is served once.
+    const later = [tick2, tick3, tick4, tick5];
+    const total = (c: "read" | "write"): number => later.reduce((sum, t) => sum + t.served[c] + t.failed[c], 0);
+    expect(total("write")).toBeCloseTo(tick1.backlog, 6);
+    expect(total("read")).toBeCloseTo(10, 6);
+  });
+
+  it("writes cost more capacity than reads", () => {
+    const reads = step({ read: 200, write: 0 });
+    const writes = step({ read: 0, write: 200 });
+    expect(writes.utilisation).toBeCloseTo(4 * reads.utilisation, 9);
+  });
+
+  it("fails everything fast when down", () => {
+    const result = step({ read: 100, write: 20 }, DOWN);
+    expect(result.served).toEqual({ read: 0, write: 0 });
+    expect(result.failed.read).toBeCloseTo(100, 9);
+    expect(result.failed.write).toBeCloseTo(20, 9);
+  });
+
+  it("runs slower when degraded", () => {
+    const healthy = step({ read: 100, write: 20 });
+    const degraded = step({ read: 100, write: 20 }, { status: "degraded", factor: 0.25 });
+    expect(degraded.utilisation).toBeCloseTo(4 * healthy.utilisation, 9);
+    expect(degraded.latency.p50Ms).toBeGreaterThan(healthy.latency.p50Ms);
+  });
+
+  it("validates its config", () => {
+    expect(DatabaseConfigSchema.safeParse({}).success).toBe(true);
+    expect(DatabaseConfigSchema.safeParse({ cores: 0 }).success).toBe(false);
+    expect(DatabaseConfigSchema.safeParse({ cores: "4" }).success).toBe(false);
+    expect(DatabaseConfigSchema.safeParse({ timeoutMs: 0 }).success).toBe(false);
+    expect(DatabaseConfigSchema.safeParse({ index: true }).success).toBe(false);
+  });
+
+  it("has a positive cost that grows with cores", () => {
+    const small = database.monthlyCostUsd(DatabaseConfigSchema.parse({ cores: 2 }));
+    const big = database.monthlyCostUsd(DatabaseConfigSchema.parse({ cores: 16 }));
+    expect(small).toBeGreaterThan(0);
+    expect(big).toBeGreaterThan(small);
+  });
+});

@@ -1,0 +1,340 @@
+// Scenario format, version 1 (docs/design/engine-interfaces.md, section 1).
+//
+// Validation happens in two layers:
+//   1. Shape: zod checks every field's type and range. Every object is
+//      strict, so unknown (e.g. misspelled) keys are errors.
+//   2. Graph: `checkGraph` (run through superRefine, only once the shape is
+//      valid) checks the things that span several fields, such as edges
+//      pointing at nodes that exist.
+
+import { z } from "zod";
+
+import { CURRENT_FORMAT_VERSION } from "./migrate.ts";
+import { EdgeSpecSchema, NodeSpecSchema, OperationSchema, type EdgeSpec, type NodeSpec } from "./operation.ts";
+
+/** Lowercase words joined by single hyphens, e.g. "growing-pains". */
+const SlugSchema = z
+  .string()
+  .regex(/^[a-z0-9]+(-[a-z0-9]+)*$/, "must be a slug such as \"growing-pains\"");
+
+const NonNegativeInt = z.number().int().min(0);
+const PositiveInt = z.number().int().positive();
+const NonNegative = z.number().min(0);
+
+/**
+ * The app being simulated. The engine only knows the request classes `read`
+ * and `write`; the app gives them domain names, so a new app is just a new
+ * scenario file.
+ */
+const AppSchema = z.strictObject({
+  name: z.string().min(1),
+  requestClasses: z.strictObject({
+    read: z.string().min(1),
+    write: z.string().min(1),
+  }),
+});
+
+const TimelineSchema = z.strictObject({
+  /** Length of the run. Ticks are numbered 0 to durationTicks - 1. */
+  durationTicks: PositiveInt,
+  /** Label shown when ticks stand for more real time, e.g. "about 6 months". */
+  compressedTime: z.string().min(1).optional(),
+});
+
+const ArchitectureSchema = z.strictObject({
+  nodes: z.array(NodeSpecSchema).min(1, "must have at least one node"),
+  edges: z.array(EdgeSpecSchema),
+  /** Id of the node where user traffic enters, e.g. the load balancer. */
+  entry: z.string().min(1),
+});
+
+/** How the number of users changes over the run. */
+const UsersSchema = z.discriminatedUnion("pattern", [
+  z.strictObject({ pattern: z.literal("steady"), users: NonNegative }),
+  z.strictObject({
+    pattern: z.literal("dailyPeak"),
+    base: NonNegative,
+    peak: NonNegative,
+    /** Length of one day in ticks; at least 1. */
+    periodTicks: PositiveInt,
+  }),
+  z.strictObject({
+    pattern: z.literal("spike"),
+    base: NonNegative,
+    peak: NonNegative,
+    atTick: NonNegativeInt,
+    durationTicks: PositiveInt,
+  }),
+  z.strictObject({ pattern: z.literal("growth"), from: NonNegative, to: NonNegative }),
+]);
+
+const LoadSchema = z.strictObject({
+  users: UsersSchema,
+  requestsPerUserPerSecond: NonNegative,
+  /** Share of requests that are reads; the rest are writes. */
+  readRatio: z.number().min(0).max(1),
+});
+
+/** Operations scheduled to happen at a given tick. */
+const IncidentSchema = z.strictObject({
+  atTick: NonNegativeInt,
+  label: z.string().min(1),
+  operations: z.array(OperationSchema),
+});
+
+const ScenarioShapeSchema = z.strictObject({
+  formatVersion: z.literal(CURRENT_FORMAT_VERSION),
+  id: SlugSchema,
+  title: z.string().min(1),
+  summary: z.string().min(1),
+  app: AppSchema,
+  timeline: TimelineSchema,
+  architecture: ArchitectureSchema,
+  load: LoadSchema,
+  incidents: z.array(IncidentSchema),
+  /** Ids of the choices the user may make, looked up in the choices registry. */
+  availableChoices: z.array(z.string().min(1)),
+});
+
+type ScenarioShape = z.infer<typeof ScenarioShapeSchema>;
+
+type Path = Array<string | number>;
+
+/** A problem found by a graph check, with the path of the offending field. */
+export interface GraphIssue {
+  path: Path;
+  message: string;
+}
+
+/**
+ * Cross-field checks on a scenario whose shape is already valid:
+ *
+ * - node ids are unique;
+ * - edges refer to existing nodes;
+ * - the entry node exists and no edge points into it;
+ * - the edges have no cycles (traffic must flow one way, from the entry
+ *   point towards the data stores);
+ * - load-pattern parameters make sense together and with the timeline;
+ * - incidents happen within the timeline (0 <= atTick < durationTicks);
+ * - incident operations refer to nodes that exist at that point, and keep
+ *   the rules above (no cycles, entry node kept and never pointed into).
+ */
+export function checkGraph(scenario: ScenarioShape): GraphIssue[] {
+  const { nodes, edges } = scenario.architecture;
+  const known = new Set(nodes.map((node) => node.id));
+  const cycleIssues = checkNoCycles(edges, ["architecture", "edges"]);
+  return [
+    ...checkUniqueNodeIds(nodes),
+    ...checkEdgeEndpoints(edges, known),
+    ...checkEntry(scenario.architecture, known),
+    ...cycleIssues,
+    ...checkLoad(scenario),
+    ...checkIncidents(scenario, cycleIssues.length > 0),
+  ];
+}
+
+function checkUniqueNodeIds(nodes: NodeSpec[]): GraphIssue[] {
+  const issues: GraphIssue[] = [];
+  const seen = new Set<string>();
+  nodes.forEach((node, i) => {
+    if (seen.has(node.id)) {
+      issues.push({ path: ["architecture", "nodes", i, "id"], message: `duplicate node id "${node.id}"` });
+    }
+    seen.add(node.id);
+  });
+  return issues;
+}
+
+function checkEdgeEndpoints(edges: EdgeSpec[], known: Set<string>): GraphIssue[] {
+  const issues: GraphIssue[] = [];
+  edges.forEach((edge, i) => {
+    for (const end of ["from", "to"] as const) {
+      if (!known.has(edge[end])) {
+        issues.push({ path: ["architecture", "edges", i, end], message: `unknown node "${edge[end]}"` });
+      }
+    }
+  });
+  return issues;
+}
+
+function checkEntry(architecture: ScenarioShape["architecture"], known: Set<string>): GraphIssue[] {
+  const { entry, edges } = architecture;
+  if (!known.has(entry)) {
+    return [{ path: ["architecture", "entry"], message: `unknown node "${entry}"` }];
+  }
+  const issues: GraphIssue[] = [];
+  edges.forEach((edge, i) => {
+    if (edge.to === entry) {
+      issues.push({ path: ["architecture", "edges", i, "to"], message: entryHasIncomingEdge(entry) });
+    }
+  });
+  return issues;
+}
+
+function entryHasIncomingEdge(entry: string): string {
+  return `the entry node "${entry}" may not have incoming edges`;
+}
+
+/**
+ * Kahn's algorithm. Repeatedly remove a node that has no incoming edges,
+ * together with its outgoing edges. In a graph without cycles this removes
+ * every node (and the removal order is a topological sort). If nodes are left
+ * over, each of them is on a cycle or downstream of one.
+ *
+ * Iterative, so a long chain of nodes cannot overflow the call stack.
+ * Reports at most one issue, at `path`.
+ */
+function checkNoCycles(edges: readonly EdgeSpec[], path: Path): GraphIssue[] {
+  const incoming = new Map<string, number>();
+  const outgoing = new Map<string, string[]>();
+  for (const { from, to } of edges) {
+    incoming.set(from, incoming.get(from) ?? 0);
+    incoming.set(to, (incoming.get(to) ?? 0) + 1);
+    const targets = outgoing.get(from) ?? [];
+    targets.push(to);
+    outgoing.set(from, targets);
+  }
+
+  const ready = [...incoming.keys()].filter((id) => incoming.get(id) === 0);
+  for (let next = ready.pop(); next !== undefined; next = ready.pop()) {
+    incoming.delete(next);
+    for (const to of outgoing.get(next) ?? []) {
+      const remaining = (incoming.get(to) ?? 0) - 1;
+      incoming.set(to, remaining);
+      if (remaining === 0) ready.push(to);
+    }
+  }
+
+  if (incoming.size === 0) {
+    return [];
+  }
+  const leftOver = [...incoming.keys()].map((id) => `"${id}"`).join(", ");
+  return [{ path, message: `the edges form a cycle involving nodes ${leftOver}` }];
+}
+
+/** Checks that the load-pattern parameters make sense together and with the timeline. */
+function checkLoad(scenario: ScenarioShape): GraphIssue[] {
+  const users = scenario.load.users;
+  const at: Path = ["load", "users"];
+  const issues: GraphIssue[] = [];
+
+  if (users.pattern === "spike" || users.pattern === "dailyPeak") {
+    if (users.peak < users.base) {
+      issues.push({ path: [...at, "peak"], message: `peak (${users.peak}) must be at least base (${users.base})` });
+    }
+  }
+  // periodTicks >= 1 for dailyPeak is already enforced by the shape (PositiveInt).
+
+  if (users.pattern === "spike") {
+    const { durationTicks } = scenario.timeline;
+    const lastTick = users.atTick + users.durationTicks - 1;
+    if (lastTick > durationTicks - 1) {
+      issues.push({
+        path: [...at, "durationTicks"],
+        message: `the spike (ticks ${users.atTick} to ${lastTick}) must lie within the timeline (0 to ${durationTicks - 1})`,
+      });
+    }
+  }
+  return issues;
+}
+
+/**
+ * Replays the incident operations in time order (by atTick, then by their
+ * order in the file), keeping track of which nodes and edges exist. So an
+ * operation may refer to a node added by an earlier `addNode` and may not
+ * refer to one removed by an earlier `removeNode`.
+ *
+ * `cycleAlreadyReported` is true when the starting architecture already has
+ * a cycle; then addNode does not report it again.
+ */
+function checkIncidents(scenario: ScenarioShape, cycleAlreadyReported: boolean): GraphIssue[] {
+  const issues: GraphIssue[] = [];
+  const { durationTicks } = scenario.timeline;
+  const { entry } = scenario.architecture;
+
+  scenario.incidents.forEach((incident, i) => {
+    if (incident.atTick >= durationTicks) {
+      issues.push({
+        path: ["incidents", i, "atTick"],
+        message: `tick ${incident.atTick} is outside the timeline (0 to ${durationTicks - 1})`,
+      });
+    }
+  });
+
+  // Array.prototype.sort is stable, so incidents on the same tick keep their
+  // order from the file.
+  const known = new Set(scenario.architecture.nodes.map((node) => node.id));
+  let edges: EdgeSpec[] = [...scenario.architecture.edges];
+  let cycleReported = cycleAlreadyReported;
+  const inTimeOrder = scenario.incidents
+    .map((incident, index) => ({ incident, index }))
+    .sort((a, b) => a.incident.atTick - b.incident.atTick);
+
+  for (const { incident, index } of inTimeOrder) {
+    incident.operations.forEach((operation, j) => {
+      const at: Path = ["incidents", index, "operations", j];
+      const unknown = (id: string, ...field: Path): void => {
+        if (!known.has(id)) issues.push({ path: [...at, ...field], message: `unknown node "${id}"` });
+      };
+
+      switch (operation.op) {
+        case "setConfig":
+        case "setHealth":
+          unknown(operation.node, "node");
+          break;
+
+        case "removeNode": {
+          const removed = operation.node;
+          unknown(removed, "node");
+          if (removed === entry) {
+            issues.push({ path: [...at, "node"], message: `cannot remove the entry node "${entry}"` });
+          }
+          known.delete(removed);
+          edges = edges.filter((edge) => edge.from !== removed && edge.to !== removed);
+          break;
+        }
+
+        case "addNode": {
+          const added = operation.node.id;
+          if (known.has(added)) {
+            issues.push({ path: [...at, "node", "id"], message: `duplicate node id "${added}"` });
+          }
+          known.add(added);
+          operation.edges.forEach((edge, k) => {
+            unknown(edge.from, "edges", k, "from");
+            unknown(edge.to, "edges", k, "to");
+            if (edge.from !== added && edge.to !== added) {
+              issues.push({ path: [...at, "edges", k], message: `edge must start or end at the new node "${added}"` });
+            }
+            if (edge.to === entry) {
+              issues.push({ path: [...at, "edges", k, "to"], message: entryHasIncomingEdge(entry) });
+            }
+          });
+          edges = [...edges, ...operation.edges];
+          if (!cycleReported) {
+            const cycleIssues = checkNoCycles(edges, [...at, "edges"]);
+            issues.push(...cycleIssues);
+            cycleReported = cycleIssues.length > 0;
+          }
+          break;
+        }
+      }
+    });
+  }
+  return issues;
+}
+
+/** The full version 1 schema: shape plus graph checks. */
+export const ScenarioSchema = ScenarioShapeSchema.superRefine((scenario, ctx) => {
+  for (const issue of checkGraph(scenario)) {
+    ctx.addIssue({ code: "custom", path: issue.path, message: issue.message });
+  }
+});
+
+export type Scenario = z.infer<typeof ScenarioSchema>;
+export type ScenarioApp = Scenario["app"];
+export type Timeline = Scenario["timeline"];
+export type Architecture = Scenario["architecture"];
+export type Load = Scenario["load"];
+export type UserPattern = Load["users"];
+export type Incident = Scenario["incidents"][number];
