@@ -40,7 +40,7 @@ Scenarios are JSON files in `src/scenarios/`. The engine checks them against a z
     ],
     "edges": [
       { "from": "lb", "to": "app" },
-      { "from": "app", "to": "db" }
+      { "from": "app", "to": "db", "retries": 2 }   // optional, 0 to 5, default 0: extra attempts when db fails
     ],
     "entry": "lb"                 // where user traffic enters; no edge may point into it
   },

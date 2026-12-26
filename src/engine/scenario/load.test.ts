@@ -161,6 +161,30 @@ describe("loadScenario: shape errors", () => {
     if (!result.ok) expect(result.errors.map((e) => e.path)).toEqual(["load.users.pattern"]);
   });
 
+  it("accepts edge retries from 0 to 5 and leaves a missing value missing", () => {
+    for (const retries of [0, 2, 5]) {
+      const input = onlineShop();
+      const edges = [{ from: "lb", to: "app" }, { from: "app", to: "db", retries }];
+      const withRetries = { ...input, architecture: { ...input.architecture, edges } };
+      expect(loadScenario(withRetries)).toEqual({ ok: true, scenario: withRetries });
+    }
+  });
+
+  it.each([6, -1, 1.5, "2"])("rejects edge retries of %j", (retries) => {
+    const input = onlineShop();
+    const edges = [{ from: "lb", to: "app" }, { from: "app", to: "db", retries }];
+    const result = loadScenario({ ...input, architecture: { ...input.architecture, edges } });
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.errors.map((e) => e.path)).toEqual(["architecture.edges[1].retries"]);
+  });
+
+  it("rejects an unknown edge field", () => {
+    const input = onlineShop();
+    const edges = [{ from: "lb", to: "app", retry: 2 }, { from: "app", to: "db" }];
+    const result = loadScenario({ ...input, architecture: { ...input.architecture, edges } });
+    expect(errorsOf(result)).toEqual(["architecture.edges[0].retry: unknown field"]);
+  });
+
   it("rejects an unknown operation", () => {
     const input = onlineShop();
     input.incidents = [{ atTick: 1, label: "Boom", operations: [{ op: "explode", node: "db" }] }];

@@ -21,10 +21,19 @@ export const NodeSpecSchema = z.strictObject({
   config: z.record(z.string(), z.unknown()),
 });
 
+/** The most retries an edge may have. */
+export const MAX_EDGE_RETRIES = 5;
+
 /** A directed connection: traffic flows from `from` to `to`. */
 export const EdgeSpecSchema = z.strictObject({
   from: z.string().min(1),
   to: z.string().min(1),
+  /**
+   * Extra attempts `from` makes when `to` fails a request, 0 to 5. A missing
+   * value means 0 (no retries). Retries reach `to` one tick later (ADR 0002
+   * item 8); see engine/simulation/retries.ts.
+   */
+  retries: z.number().int().min(0).max(MAX_EDGE_RETRIES).optional(),
 });
 
 export const HealthSchema = z.enum(["up", "degraded", "down"]);
