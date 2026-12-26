@@ -96,7 +96,7 @@ What each first-version component does:
 |---|---|
 | `loadBalancer` | Passes traffic through with a small fixed latency. Returns errors when no healthy server is behind it. |
 | `appServer` | M/M/c queue with `servers` instances. Applies timeouts and, optionally, retries towards the next component. |
-| `cache` | Serves `hitRate × reads` itself and forwards misses and all writes. Writes invalidate entries, which lowers the hit rate when the load is write-heavy. When the cache goes down, the hit rate drops to 0. When it comes back, it starts cold and warms up gradually. |
+| `cache` | Serves everything it accepts. Read hits (`hitRate × reads`, scaled down by warmth and the write share) end at the cache; misses and all writes are forwarded. Writes invalidate entries, which lowers the hit rate when the load is write-heavy. When the cache goes down it is bypassed: everything arriving or queued counts as served and is forwarded, nothing fails, and the hit rate drops to 0. When it comes back, it starts cold and warms up gradually. |
 | `database` | M/M/c queue with `cores`, and separate service times for reads and writes. An index lowers read time and raises write time. A bigger server means more and faster cores. |
 
 ## 3. Operations, incidents and choices
