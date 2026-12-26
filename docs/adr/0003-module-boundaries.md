@@ -32,7 +32,7 @@ src/
 
 - **Pure core:** `createSimulation(scenario) → SimState` and `step(state, actions) → { state, metrics }`. Plain functions with no side effects.
 - **Serialisable state:** `SimState` is plain JSON data (no classes, functions or `Map`s), so it survives `JSON.stringify` and `JSON.parse`.
-- **Message API on top:** a thin layer, `handle(command) → event[]`, wraps the pure core. The UI uses only this layer. This means the engine can later move into a Web Worker, or be rewritten in another language, without changing the UI.
+- **Message API on top:** a thin layer, `handle(engine, command) → { engine, events }`, wraps the pure core. The caller holds the engine state; a Web Worker wrapper would hold it inside the worker. The UI uses only this layer. This means the engine can later move into a Web Worker, or be rewritten in another language, without changing the UI.
 
 ## Consequences
 
