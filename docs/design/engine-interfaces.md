@@ -97,7 +97,7 @@ What each first-version component does:
 | `loadBalancer` | Passes traffic through with a small fixed latency. Returns errors when no healthy server is behind it. |
 | `appServer` | M/M/c queue with `servers` instances. Applies timeouts and, optionally, retries towards the next component. |
 | `cache` | Serves everything it accepts. Read hits (`hitRate × reads`, scaled down by warmth and the write share) end at the cache; misses and all writes are forwarded. Writes invalidate entries, which lowers the hit rate when the load is write-heavy. When the cache goes down it is bypassed: everything arriving or queued counts as served and is forwarded, nothing fails, and the hit rate drops to 0. When it comes back, it starts cold and warms up gradually. |
-| `database` | M/M/c queue with `cores`, and separate service times for reads and writes. An index lowers read time and raises write time. A bigger server means more and faster cores. |
+| `database` | M/M/c queue with `cores`, and separate service times for reads and writes. An index lowers read time and raises write time. A bigger server means more cores (the service times stay the same). |
 
 ## 3. Operations, incidents and choices
 
@@ -105,29 +105,53 @@ What each first-version component does:
 type Operation =
   | { op: 'setConfig'; node: string; patch: object }
   | { op: 'setHealth'; node: string; health: 'up' | 'degraded' | 'down'; factor?: number }
-  | { op: 'addNode';   node: NodeSpec; edges: EdgeSpec[] }
-  | { op: 'removeNode'; node: string };
+  | { op: 'addNode';   node: NodeSpec; edges: EdgeSpec[] }   // each edge must touch the new node
+  | { op: 'removeNode'; node: string }                       // and every edge touching it
+  | { op: 'removeEdge'; from: string; to: string }           // e.g. cut app off from db
+  | { op: 'insertNode'; node: NodeSpec; from: string; to: string };
+      // replaces from→to by from→node (no retries) and node→to (keeps the
+      // old edge's retries and its retries in flight), e.g. a cache on app→db
 
-interface Choice {
-  id: string;                                       // "addCache"
+// The core's view of a choice (simulation/changes.ts); it is injected, see section 4.
+interface ChoiceRecipe {
   label: string;
+  notes: string[];  // effects we don't measure, e.g. "Users may see stale prices"
   isAvailable(state: SimState): boolean;
   operations(state: SimState): Operation[];
-  notes: string[];  // effects we don't measure, e.g. "Users may see stale prices"
+}
+type ChoiceLookup = (id: string) => ChoiceRecipe | undefined;
+
+interface Choice extends ChoiceRecipe {  // engine/choices/types.ts
+  id: string;                            // "addCache"
+  description: string;
 }
 ```
 
-- **Incidents** are operations scheduled at a given tick.
-- **Choices** are recipes that turn into operations. The engine only applies operations.
+- **Incidents** are operations scheduled at a given tick. They are applied at the start of that tick, before the flow, in file order, and each emits an `incident` event with its label. At load, the scenario schema replays their graph changes and `createSimulation` replays them on a scratch copy and validates every resulting config, e.g. `incidents[0].operations[1].patch.cores`. The load-time replay reports every problem; at run time each incident is all or nothing.
+- **Incidents are validated without choices.** At load the user's choices are unknown, so incidents are checked against the scenario as written. An incident that conflicts with an earlier choice (e.g. `removeEdge app→db` after the user inserted a cache on that edge) is rejected at run time with a `rejected` event; it never throws.
+- **Choices** are recipes that turn into operations, registered in `engine/choices/registry.ts`. The engine only applies operations. A choice acts on the first node of the component type it needs, in declaration order. `addCache` is a single `insertNode`.
+- **Every operation is validated** against the operation schema when it is applied, whether it comes from a scenario, a saved state or a choice. A malformed one (an unknown `op`, edge retries above 5, ...) is rejected, never thrown.
+- **No duplicate edges.** The same `from→to` may appear at most once, in the architecture and after any `addNode` or `insertNode`, so `removeEdge` removes at most one edge.
+- **All or nothing.** The operations of one incident or one choice are applied together; if any is rejected, none is, and a `rejected` event says why.
+- **Lost retries.** Retries in flight on a removed edge (`removeEdge`, or `removeNode` taking its edges) count as user-facing failures in that tick. If a choice causes this, a `note` event says how many. `insertNode` loses none: they move to the `node→to` edge and still reach `to`.
+- **Caveat: a removed node's backlog is lost.** The core cannot read inside a component's state, so the requests queued in a node removed by `removeNode` are not counted anywhere, and conservation falls short by that node's last reported backlog. No choice removes a node; only an incident can.
 
 ## 4. Engine interface
 
 ```ts
-// Pure core
-createSimulation(scenario: unknown): SimState        // validates, migrates, builds the graph
-step(state: SimState, actions: Action[]): { state: SimState; metrics: TickMetrics }
+// Pure core (engine/simulation/): never imports the choices module (ADR 0003)
+createSimulation(scenario: Scenario): CreateSimulationResult  // builds the graph, replays incidents
+step(state: SimState, actions: Action[], choices: ChoiceLookup): { state: SimState; metrics: TickMetrics }
+// Within a tick: incidents due this tick, then actions in order, then the flow.
 
-type Action = { type: 'choose'; choiceId: string } | { type: 'setTraffic'; multiplier: number };
+// Session (engine/session.ts): binds the choices registry to the core
+createSimulation(scenario: Scenario): CreateSimulationResult  // core + availableChoices[i]: unknown choice "x"
+step(state: SimState, actions: Action[] = []): { state: SimState; metrics: TickMetrics }  // core step with getChoice
+
+type Action = { type: 'choose'; choiceId: string }          // must be in the scenario's availableChoices
+            | { type: 'setTraffic'; multiplier: number };   // clamped to [0, 10]
+// Each action is checked against ActionSchema (zod). A malformed or unknown
+// action becomes a 'rejected' event ("Unknown action: ..."), never a throw.
 
 interface TickMetrics {
   tick: number;
@@ -136,7 +160,8 @@ interface TickMetrics {
   latency: { p50Ms: number; p99Ms: number };        // end-to-end (ADR 0002, item 9)
   nodes: Record<string, { utilisation: number; arrivalsRps: number; backlog: number; p99Ms: number }>;
   monthlyCostUsd: number;
-  events: Array<{ kind: 'incident' | 'choice' | 'note'; text: string }>;
+  events: Array<{ kind: 'incident' | 'choice' | 'note' | 'rejected'; text: string }>;
+  // A bad action (unknown or unavailable choice, ...) never throws: it becomes a 'rejected' event.
 }
 
 // Message API (the only thing the UI uses)

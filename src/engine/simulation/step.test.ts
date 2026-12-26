@@ -8,7 +8,10 @@ import { createSimulation } from "./create.ts";
 import type { TickMetrics } from "./metrics.ts";
 import { retriesDue } from "./retries.ts";
 import type { SimState } from "./state.ts";
-import { step } from "./step.ts";
+import { step as stepWith } from "./step.ts";
+
+/** These tests make no choices, so the core gets a lookup that knows none. */
+const step = (state: SimState): ReturnType<typeof stepWith> => stepWith(state, [], () => undefined);
 
 // Capacities in the shop below, with 90% reads:
 // - app: mean service time 0.9·2 + 0.1·4 = 2.2 ms, so 2 servers ≈ 909 rps.

@@ -21,6 +21,13 @@ export function formatPath(path: ReadonlyArray<PropertyKey>): string {
   return result;
 }
 
+/** Appends a relative path: "a" + "b[0]" gives "a.b[0]", "a" + "[0]" gives "a[0]", "" + "b" gives "b". */
+export function joinPath(prefix: string, path: string): string {
+  if (path === "") return prefix;
+  if (prefix === "") return path;
+  return path.startsWith("[") ? prefix + path : `${prefix}.${path}`;
+}
+
 /** One-line form for logs and the UI: `architecture.edges[1].to: unknown node "dbx"`. */
 export function formatScenarioError(error: ScenarioError): string {
   return error.path === "" ? error.message : `${error.path}: ${error.message}`;

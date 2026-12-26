@@ -3,8 +3,9 @@
 import { getComponentType, parseComponentConfig } from "../components/registry.ts";
 import type { Rates } from "../components/types.ts";
 import { ZERO_RATES } from "../components/rates.ts";
-import { describeError, type ScenarioError } from "../scenario/errors.ts";
+import { describeError, joinPath, type ScenarioError } from "../scenario/errors.ts";
 import type { Scenario } from "../scenario/schema.ts";
+import { applyOperation } from "./operations.ts";
 import type { EdgeState, NodeState, SimState } from "./state.ts";
 
 export type CreateSimulationResult =
@@ -19,8 +20,12 @@ export type CreateSimulationResult =
  * through the registry and given its defaults, and every component gets its
  * initial state. All nodes start up and at full speed.
  *
+ * The incidents are then replayed on a scratch copy (see `replayIncidents`),
+ * so a config an incident would set is checked now, not when it fires.
+ *
  * Errors have paths into the scenario, e.g. `architecture.nodes[2].config.cores`,
- * or `architecture.nodes[2].type` for an unknown component type.
+ * `architecture.nodes[2].type` for an unknown component type, or
+ * `incidents[0].operations[1].patch.cores` for an incident.
  *
  * Never throws.
  */
@@ -74,18 +79,64 @@ export function createSimulation(scenario: Scenario): CreateSimulationResult {
       tickSeconds: 1,
       load: scenario.load,
       entry: scenario.architecture.entry,
+      incidents: scenario.incidents,
+      availableChoices: scenario.availableChoices,
       nodes,
       edges,
       trafficMultiplier: 1,
+      appliedChoices: [],
     };
+
+    const incidentErrors = replayIncidents(state);
+    if (incidentErrors.length > 0) {
+      return { ok: false, errors: incidentErrors };
+    }
     return { ok: true, state };
   } catch (e) {
     return { ok: false, errors: [{ path: "", message: "could not create simulation: " + describeError(e) }] };
   }
 }
 
-/** Appends a config-relative path: "a" + "b[0]" gives "a.b[0]", "a" + "[0]" gives "a[0]". */
-function joinPath(prefix: string, path: string): string {
-  if (path === "") return prefix;
-  return path.startsWith("[") ? prefix + path : `${prefix}.${path}`;
+/**
+ * Applies every incident to a scratch copy of the starting state, in time
+ * order (by atTick; incidents on the same tick keep their file order, since
+ * Array.prototype.sort is stable), and collects what would be rejected. So
+ * each setConfig's MERGED config and each addNode's config is validated by
+ * its component type, against the config the node will have at that point.
+ *
+ * The scenario's own graph checks (scenario/schema.ts) have already passed,
+ * so in practice only config errors show up here, with paths such as
+ * `incidents[0].operations[1].patch.cores` or
+ * `incidents[0].operations[0].node.config.hitRate`. A setConfig error points
+ * into `patch` even when the offending field came from the existing config
+ * (a cross-field rule, say): the patch is what made the config invalid.
+ *
+ * A rejected operation is skipped and the replay carries on, so one run
+ * reports every problem. That differs on purpose from run time
+ * (changes.ts), where an incident is all or nothing: there the goal is a
+ * consistent system, here a complete error report.
+ *
+ * The user's choices are not part of the replay (they are not known yet), so
+ * an incident that conflicts with a choice is caught at run time instead.
+ */
+function replayIncidents(start: SimState): ScenarioError[] {
+  const errors: ScenarioError[] = [];
+  let scratch = start;
+  const inTimeOrder = start.incidents
+    .map((incident, index) => ({ incident, index }))
+    .sort((a, b) => a.incident.atTick - b.incident.atTick);
+
+  for (const { incident, index } of inTimeOrder) {
+    incident.operations.forEach((operation, j) => {
+      const result = applyOperation(scratch, operation);
+      if (result.ok) {
+        scratch = result.state;
+      } else {
+        for (const error of result.errors) {
+          errors.push({ path: joinPath(`incidents[${index}].operations[${j}]`, error.path), message: error.message });
+        }
+      }
+    });
+  }
+  return errors;
 }

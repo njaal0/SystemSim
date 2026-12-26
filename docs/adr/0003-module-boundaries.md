@@ -26,7 +26,7 @@ src/
 **Extension points, each registered in one place:**
 
 - **Component types:** every type (load balancer, app server, cache, database, and later queue, replica and so on) implements the same `ComponentType` contract and is registered in `engine/components/registry.ts`. The core loop never names a specific type.
-- **Operations:** incidents and user choices change the system only through a small, closed set of serialisable **operations**, such as setting a node's config, setting its health, or adding or removing a node or edge. Incidents are operations scheduled in the scenario. Choices are named recipes that produce operations, registered in `engine/choices/registry.ts`.
+- **Operations:** incidents and user choices change the system only through a small, closed set of serialisable **operations**, such as setting a node's config, setting its health, or adding or removing a node or edge. Incidents are operations scheduled in the scenario. Choices are named recipes that produce operations, registered in `engine/choices/registry.ts`. Choices are injected into the core's `step` via a lookup; `src/engine/session.ts` binds the registry.
 
 **API style:**
 

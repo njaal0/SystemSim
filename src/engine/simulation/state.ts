@@ -5,7 +5,7 @@
 // `step` never changes a state; it returns a new one.
 
 import type { ComponentHealth, Rates } from "../components/types.ts";
-import type { Load } from "../scenario/schema.ts";
+import type { Incident, Load } from "../scenario/schema.ts";
 
 /** One node of the architecture and its component's state. */
 export interface NodeState {
@@ -45,6 +45,13 @@ export interface SimState {
   readonly load: Load;
   /** Id of the node where user traffic enters. */
   readonly entry: string;
+  /**
+   * The scenario's incidents, in file order. `step` applies each one at the
+   * start of the tick equal to its `atTick` (see step.ts).
+   */
+  readonly incidents: readonly Incident[];
+  /** Ids of the choices the user may make in this scenario, looked up through `step`'s ChoiceLookup. */
+  readonly availableChoices: readonly string[];
 
   // --- The system ---
   /** Every node, in the order the scenario declares them. */
@@ -56,6 +63,8 @@ export interface SimState {
   readonly edges: readonly EdgeState[];
 
   // --- Controls ---
-  /** Multiplies the offered load; 1 is the scenario's own load. */
+  /** Multiplies the offered load; 1 is the scenario's own load. Set by the setTraffic action, 0 to 10. */
   readonly trafficMultiplier: number;
+  /** Ids of the choices made so far, in order (a choice may appear more than once). */
+  readonly appliedChoices: readonly string[];
 }

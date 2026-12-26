@@ -129,8 +129,36 @@ describe("loadScenario: valid scenarios", () => {
       },
       { atTick: 3, label: "Cache fails", operations: [{ op: "setHealth", node: "cache", health: "down" }] },
       { atTick: 4, label: "Drop cache", operations: [{ op: "removeNode", node: "cache" }] },
+      { atTick: 5, label: "Cut app off", operations: [{ op: "removeEdge", from: "app", to: "db" }] },
+      {
+        atTick: 6,
+        label: "Proxy in front of the app",
+        operations: [{ op: "insertNode", node: { id: "proxy", type: "loadBalancer", config: {} }, from: "lb", to: "app" }],
+      },
     ];
     expect(loadScenario(input)).toEqual({ ok: true, scenario: input });
+  });
+
+  it("accepts inserting a cache by removing app -> db and adding the cache with both edges", () => {
+    const input = onlineShop();
+    input.incidents = [
+      {
+        atTick: 1,
+        label: "Insert cache",
+        operations: [
+          { op: "removeEdge", from: "app", to: "db" },
+          {
+            op: "addNode",
+            node: { id: "cache", type: "cache", config: {} },
+            edges: [
+              { from: "app", to: "cache" },
+              { from: "cache", to: "db" },
+            ],
+          },
+        ],
+      },
+    ];
+    expect(loadScenario(input).ok).toBe(true);
   });
 });
 
@@ -436,6 +464,137 @@ describe("loadScenario: graph checks", () => {
       },
     ];
     expect(errorsOf(loadScenario(input))).toEqual(['architecture.edges: the edges form a cycle involving nodes "app", "db"']);
+  });
+
+  it("rejects removing an edge that does not exist", () => {
+    const input = onlineShop();
+    input.incidents = [{ atTick: 1, label: "Cut", operations: [{ op: "removeEdge", from: "lb", to: "db" }] }];
+    expect(errorsOf(loadScenario(input))).toEqual([
+      'incidents[0].operations[0]: there is no edge from "lb" to "db" at this point',
+    ]);
+  });
+
+  it("rejects removing an edge to an unknown node, reporting only the unknown node", () => {
+    const input = onlineShop();
+    input.incidents = [{ atTick: 1, label: "Cut", operations: [{ op: "removeEdge", from: "app", to: "dbx" }] }];
+    expect(errorsOf(loadScenario(input))).toEqual(['incidents[0].operations[0].to: unknown node "dbx"']);
+  });
+
+  it("rejects removing the same edge twice, tracking edges in time order", () => {
+    const input = onlineShop();
+    input.incidents = [
+      { atTick: 5, label: "Cut again", operations: [{ op: "removeEdge", from: "app", to: "db" }] },
+      { atTick: 2, label: "Cut", operations: [{ op: "removeEdge", from: "app", to: "db" }] },
+    ];
+    expect(errorsOf(loadScenario(input))).toEqual([
+      'incidents[0].operations[0]: there is no edge from "app" to "db" at this point',
+    ]);
+  });
+
+  it("rejects removing an edge of a node removed earlier", () => {
+    const input = onlineShop();
+    input.incidents = [
+      { atTick: 1, label: "Drop db", operations: [{ op: "removeNode", node: "db" }] },
+      { atTick: 2, label: "Cut", operations: [{ op: "removeEdge", from: "app", to: "db" }] },
+    ];
+    expect(errorsOf(loadScenario(input))).toEqual(['incidents[1].operations[0].to: unknown node "db"']);
+  });
+
+  it("allows removing an edge added by an earlier addNode", () => {
+    const input = onlineShop();
+    input.incidents = [
+      {
+        atTick: 1,
+        label: "Add cache",
+        operations: [{ op: "addNode", node: { id: "cache", type: "cache", config: {} }, edges: [{ from: "app", to: "cache" }] }],
+      },
+      { atTick: 2, label: "Cut", operations: [{ op: "removeEdge", from: "app", to: "cache" }] },
+    ];
+    expect(loadScenario(input).ok).toBe(true);
+  });
+
+  it("forgets a removed edge when checking later addNode operations for cycles", () => {
+    const input = onlineShop();
+    input.incidents = [
+      { atTick: 1, label: "Cut", operations: [{ op: "removeEdge", from: "app", to: "db" }] },
+      {
+        atTick: 2,
+        label: "Reverse",
+        // db -> x -> app would close a cycle if app -> db were still there.
+        operations: [
+          {
+            op: "addNode",
+            node: { id: "x", type: "loadBalancer", config: {} },
+            edges: [
+              { from: "db", to: "x" },
+              { from: "x", to: "app" },
+            ],
+          },
+        ],
+      },
+    ];
+    expect(loadScenario(input).ok).toBe(true);
+  });
+
+  it("rejects the same edge twice in the architecture, at the second one", () => {
+    const input = onlineShop();
+    input.architecture.edges.push({ from: "app", to: "db" });
+    expect(errorsOf(loadScenario(input))).toEqual(['architecture.edges[2]: duplicate edge from "app" to "db"']);
+  });
+
+  it("rejects the same edge twice in one addNode", () => {
+    const input = onlineShop();
+    input.incidents = [
+      {
+        atTick: 1,
+        label: "Add cache",
+        operations: [
+          {
+            op: "addNode",
+            node: { id: "cache", type: "cache", config: {} },
+            edges: [
+              { from: "app", to: "cache" },
+              { from: "app", to: "cache" },
+            ],
+          },
+        ],
+      },
+    ];
+    expect(errorsOf(loadScenario(input))).toEqual([
+      'incidents[0].operations[0].edges[1]: duplicate edge from "app" to "cache"',
+    ]);
+  });
+
+  it("insertNode replaces the edge, so later operations see from -> node -> to", () => {
+    const input = onlineShop();
+    input.incidents = [
+      {
+        atTick: 1,
+        label: "Insert cache",
+        operations: [{ op: "insertNode", node: { id: "cache", type: "cache", config: {} }, from: "app", to: "db" }],
+      },
+      { atTick: 2, label: "Cut", operations: [{ op: "removeEdge", from: "cache", to: "db" }] },
+      { atTick: 3, label: "Cut again", operations: [{ op: "removeEdge", from: "app", to: "db" }] },
+    ];
+    expect(errorsOf(loadScenario(input))).toEqual([
+      'incidents[2].operations[0]: there is no edge from "app" to "db" at this point',
+    ]);
+  });
+
+  it("rejects an insertNode on a missing edge, with an unknown end, or with a used id", () => {
+    const input = onlineShop();
+    const cache = { id: "cache", type: "cache", config: {} };
+    input.incidents = [
+      { atTick: 1, label: "No edge", operations: [{ op: "insertNode", node: cache, from: "lb", to: "db" }] },
+      { atTick: 2, label: "Unknown", operations: [{ op: "insertNode", node: { ...cache, id: "c2" }, from: "app", to: "dbx" }] },
+      { atTick: 3, label: "Used id", operations: [{ op: "insertNode", node: { ...cache, id: "db" }, from: "app", to: "db" }] },
+    ];
+    expect(errorsOf(loadScenario(input))).toEqual([
+      'incidents[0].operations[0]: there is no edge from "lb" to "db" at this point',
+      'incidents[1].operations[0].to: unknown node "dbx"',
+      'incidents[2].operations[0].node.id: duplicate node id "db"',
+      'incidents[2].operations[0]: the edges form a cycle involving nodes "db"',
+    ]);
   });
 
   it("reports several graph problems at once", () => {

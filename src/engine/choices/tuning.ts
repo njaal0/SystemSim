@@ -1,0 +1,18 @@
+// ILLUSTRATIVE numbers used by the choices, kept in one place. They are not
+// measurements of any real system; they only make the choices behave
+// plausibly and comparably. Prices live with each component type
+// (`monthlyCostUsd` in components/), so a choice's cost is simply the cost
+// of the config it leads to.
+
+export const CHOICE_TUNING = {
+  /** addAppServer stops being available at this many app servers. */
+  maxAppServers: 32,
+  /** upgradeDatabase multiplies the database's cores by this... */
+  databaseCoreMultiplier: 2,
+  /** ...up to this many cores, the biggest server on offer. */
+  maxDatabaseCores: 64,
+  /** addDatabaseIndex multiplies the read service time by this (reads find rows faster)... */
+  indexReadServiceFactor: 0.25,
+  /** ...and the write service time by this (every write also updates the index). */
+  indexWriteServiceFactor: 1.15,
+} as const;

@@ -1,0 +1,192 @@
+// The changes made at the start of a tick, before the flow (step.ts):
+//
+//   1. incidents due this tick, in file order;
+//   2. the user's actions, in the order given.
+//
+// Each incident and each choice is a list of operations, applied all or
+// nothing (operations.ts). Nothing here throws for a bad incident, choice or
+// action: it is skipped, the state stays as it was, and a "rejected" event
+// says why.
+//
+// Choices are injected (ADR 0003). A choice knows component types ("add an
+// app server"), and the core must not, so the core never imports the choices
+// registry. `step` is given a ChoiceLookup instead; src/engine/session.ts
+// binds the real registry.
+//
+// Incidents and choices. A scenario's incidents are checked at load time
+// against the scenario as written, without the user's choices, which are not
+// known yet. So an incident can conflict with an earlier choice (say, it
+// removes app -> db after the user put a cache on that edge). It is then
+// rejected here, at run time, with a "rejected" event.
+
+import { z } from "zod";
+
+import { totalRate, ZERO_RATES } from "../components/rates.ts";
+import type { Rates } from "../components/types.ts";
+import { formatPath } from "../scenario/errors.ts";
+import type { Operation } from "../scenario/operation.ts";
+import type { TickEvent } from "./metrics.ts";
+import { applyOperations, describeOperationErrors } from "./operations.ts";
+import { addRates } from "./rates.ts";
+import type { SimState } from "./state.ts";
+
+/**
+ * Something the user does, passed to `step` with the tick it happens in.
+ * Actions come from outside (the UI, a saved session), so each one is
+ * checked against this schema before it is applied.
+ */
+export const ActionSchema = z.discriminatedUnion("type", [
+  /** Make a choice from the scenario's `availableChoices`, e.g. "addCache". */
+  z.strictObject({ type: z.literal("choose"), choiceId: z.string().min(1) }),
+  /** Set the traffic multiplier (1 is the scenario's own load). Must be a finite number. */
+  z.strictObject({ type: z.literal("setTraffic"), multiplier: z.number() }),
+]);
+
+export type Action = Readonly<z.infer<typeof ActionSchema>>;
+
+const ACTION_TYPES: readonly unknown[] = ActionSchema.options.map((option) => option.shape.type.value);
+
+/** What the core needs from a choice. The choices module's Choice extends it. */
+export interface ChoiceRecipe {
+  /** Short name for the event log, e.g. "Add a cache". */
+  readonly label: string;
+  /** Effects the engine does not measure, emitted as "note" events. */
+  readonly notes: readonly string[];
+  /** Whether the choice can be made in this state (e.g. there is no cache yet). */
+  isAvailable(state: SimState): boolean;
+  /**
+   * The operations that make the change, applied in order and all or
+   * nothing. Only meaningful when `isAvailable(state)` is true; otherwise
+   * may return an empty list.
+   */
+  operations(state: SimState): Operation[];
+}
+
+/** Finds a choice by id; undefined if there is no such choice. */
+export type ChoiceLookup = (id: string) => ChoiceRecipe | undefined;
+
+/** The highest traffic multiplier. 10× the scenario's load is plenty to break any shipped system. */
+export const MAX_TRAFFIC_MULTIPLIER = 10;
+
+/** The state after the changes, what they cost in lost retries, and what happened. */
+export interface Changes {
+  readonly state: SimState;
+  /** Retries in flight on edges that were removed; step.ts counts them as user-facing failures. */
+  readonly lostRetries: Rates;
+  readonly events: readonly TickEvent[];
+}
+
+/** Applies the incidents due at `state.tick`, then `actions`, in order. */
+export function applyChanges(state: SimState, actions: readonly Action[], choices: ChoiceLookup): Changes {
+  let current = state;
+  let lostRetries = ZERO_RATES;
+  const events: TickEvent[] = [];
+
+  const apply = (change: Changes): void => {
+    current = change.state;
+    lostRetries = addRates(lostRetries, change.lostRetries);
+    events.push(...change.events);
+  };
+
+  for (const incident of state.incidents) {
+    if (incident.atTick !== state.tick) continue;
+    // The incident event comes first, even if its operations are rejected:
+    // the incident did happen, and the rejection that follows explains it.
+    events.push({ kind: "incident", text: incident.label });
+    const result = applyOperations(current, incident.operations);
+    if (result.ok) {
+      apply({ state: result.state, lostRetries: result.lostRetries, events: [] });
+    } else {
+      const why = describeOperationErrors(result.errors);
+      apply(unchanged(current, `Incident "${incident.label}" could not be applied: ${why}`));
+    }
+  }
+
+  for (const action of actions) {
+    apply(applyAction(current, action, choices));
+  }
+  return { state: current, lostRetries, events };
+}
+
+/** Checks the action against ActionSchema, then applies it. A malformed or unknown action is rejected. */
+function applyAction(state: SimState, action: unknown, choices: ChoiceLookup): Changes {
+  const parsed = ActionSchema.safeParse(action);
+  if (!parsed.success) {
+    const why = parsed.error.issues
+      .map((issue) => (issue.path.length === 0 ? issue.message : `${formatPath(issue.path)}: ${issue.message}`))
+      .join("; ");
+    const type = typeof action === "object" && action !== null && "type" in action ? action.type : undefined;
+    const reason = ACTION_TYPES.includes(type) ? `Invalid "${String(type)}" action: ${why}` : `Unknown action: ${why}`;
+    return unchanged(state, reason);
+  }
+  const valid = parsed.data;
+  switch (valid.type) {
+    case "choose":
+      return choose(state, valid.choiceId, choices);
+    case "setTraffic":
+      return setTraffic(state, valid.multiplier);
+  }
+}
+
+/**
+ * Makes a choice. Rejected, with the state unchanged, if the scenario does
+ * not offer it, no such choice is registered, it is not available right now
+ * (e.g. a second cache), or its operations are rejected. On success, records
+ * it in `appliedChoices` and emits its label, then one "note" per note. If
+ * the choice removed an edge with retries in flight, a last note says how
+ * many requests that failed.
+ */
+function choose(state: SimState, choiceId: string, choices: ChoiceLookup): Changes {
+  if (!state.availableChoices.includes(choiceId)) {
+    return unchanged(state, `The choice "${choiceId}" is not offered in this scenario`);
+  }
+  const choice = choices(choiceId);
+  if (choice === undefined) {
+    return unchanged(state, `There is no choice "${choiceId}"`);
+  }
+  if (!choice.isAvailable(state)) {
+    return unchanged(state, `"${choice.label}" is not available right now`);
+  }
+  const result = applyOperations(state, choice.operations(state));
+  if (!result.ok) {
+    return unchanged(state, `"${choice.label}" could not be applied: ${describeOperationErrors(result.errors)}`);
+  }
+  const lost = totalRate(result.lostRetries);
+  const lostNote: TickEvent[] = lost > 0 ? [{ kind: "note", text: lostRetriesNote(lost) }] : [];
+  return {
+    state: { ...result.state, appliedChoices: [...state.appliedChoices, choiceId] },
+    lostRetries: result.lostRetries,
+    events: [
+      { kind: "choice", text: choice.label },
+      ...choice.notes.map((text): TickEvent => ({ kind: "note", text })),
+      ...lostNote,
+    ],
+  };
+}
+
+/**
+ * Sets the traffic multiplier, clamped to [0, MAX_TRAFFIC_MULTIPLIER]: below
+ * 0 means no traffic, and a cap keeps a slider or a typo from asking for
+ * absurd loads. NaN and infinities never get here: ActionSchema rejects them.
+ */
+function setTraffic(state: SimState, multiplier: number): Changes {
+  const clamped = Math.min(MAX_TRAFFIC_MULTIPLIER, Math.max(0, multiplier));
+  return { state: { ...state, trafficMultiplier: clamped }, lostRetries: ZERO_RATES, events: [] };
+}
+
+/** Explains the extra failures when a choice cut off retries in flight. */
+function lostRetriesNote(lostRps: number): string {
+  return (
+    `${lostRps.toFixed(1)} requests per second that were waiting to be retried failed, ` +
+    "because the connection they were retrying was removed."
+  );
+}
+
+function rejected(text: string): TickEvent {
+  return { kind: "rejected", text };
+}
+
+/** No change, and a "rejected" event saying why. */
+function unchanged(state: SimState, reason: string): Changes {
+  return { state, lostRetries: ZERO_RATES, events: [rejected(reason)] };
+}
