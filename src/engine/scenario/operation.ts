@@ -1,7 +1,7 @@
 // Operations: the small, closed set of serialisable changes that incidents
 // and user choices can make to a running system (ADR 0003). The scenario
-// schema uses them for incidents, and the simulation core will reuse them
-// for choices.
+// schema uses them for incidents, and the simulation core applies them for
+// both incidents and choices (engine/simulation/operations.ts).
 //
 // Every object schema is strict, so a misspelled key such as "titel" is an
 // error instead of being silently dropped. Only `config` and `patch` are open
@@ -21,10 +21,19 @@ export const NodeSpecSchema = z.strictObject({
   config: z.record(z.string(), z.unknown()),
 });
 
+/** The most retries an edge may have. */
+export const MAX_EDGE_RETRIES = 5;
+
 /** A directed connection: traffic flows from `from` to `to`. */
 export const EdgeSpecSchema = z.strictObject({
   from: z.string().min(1),
   to: z.string().min(1),
+  /**
+   * Extra attempts `from` makes when `to` fails a request, 0 to 5. A missing
+   * value means 0 (no retries). Retries reach `to` one tick later (ADR 0002
+   * item 8); see engine/simulation/retries.ts.
+   */
+  retries: z.number().int().min(0).max(MAX_EDGE_RETRIES).optional(),
 });
 
 export const HealthSchema = z.enum(["up", "degraded", "down"]);
@@ -60,11 +69,37 @@ const RemoveNodeSchema = z.strictObject({
   node: z.string().min(1),
 });
 
+/**
+ * Remove one edge, e.g. app -> db to cut the app off from the database.
+ * Removes every edge with these end points; a valid graph has at most one
+ * (duplicate edges are rejected). Retries in flight on it are lost.
+ */
+const RemoveEdgeSchema = z.strictObject({
+  op: z.literal("removeEdge"),
+  from: z.string().min(1),
+  to: z.string().min(1),
+});
+
+/**
+ * Put a new node on the existing edge `from -> to`, e.g. a cache between app
+ * and db. The edge is replaced by `from -> node` (no retries) and
+ * `node -> to`, which keeps the old edge's retries and the retries in flight
+ * on it: they were aimed at `to`, and still reach it, so nothing is lost.
+ */
+const InsertNodeSchema = z.strictObject({
+  op: z.literal("insertNode"),
+  node: NodeSpecSchema,
+  from: z.string().min(1),
+  to: z.string().min(1),
+});
+
 export const OperationSchema = z.discriminatedUnion("op", [
   SetConfigSchema,
   SetHealthSchema,
   AddNodeSchema,
   RemoveNodeSchema,
+  RemoveEdgeSchema,
+  InsertNodeSchema,
 ]);
 
 export type NodeSpec = z.infer<typeof NodeSpecSchema>;

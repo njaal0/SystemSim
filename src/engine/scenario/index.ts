@@ -9,6 +9,7 @@ export { CURRENT_FORMAT_VERSION } from "./migrate.ts";
 export {
   EdgeSpecSchema,
   HealthSchema,
+  MAX_EDGE_RETRIES,
   NodeSpecSchema,
   OperationSchema,
   type EdgeSpec,

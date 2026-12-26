@@ -110,14 +110,15 @@ export interface GraphIssue {
  * Cross-field checks on a scenario whose shape is already valid:
  *
  * - node ids are unique;
- * - edges refer to existing nodes;
+ * - edges refer to existing nodes, and no two edges have the same ends;
  * - the entry node exists and no edge points into it;
  * - the edges have no cycles (traffic must flow one way, from the entry
  *   point towards the data stores);
  * - load-pattern parameters make sense together and with the timeline;
  * - incidents happen within the timeline (0 <= atTick < durationTicks);
- * - incident operations refer to nodes that exist at that point, and keep
- *   the rules above (no cycles, entry node kept and never pointed into).
+ * - incident operations refer to nodes (and, for removeEdge and insertNode,
+ *   an edge) that exist at that point, and keep the rules above (no cycles,
+ *   no duplicate edges, entry node kept and never pointed into).
  */
 export function checkGraph(scenario: ScenarioShape): GraphIssue[] {
   const { nodes, edges } = scenario.architecture;
@@ -126,6 +127,7 @@ export function checkGraph(scenario: ScenarioShape): GraphIssue[] {
   return [
     ...checkUniqueNodeIds(nodes),
     ...checkEdgeEndpoints(edges, known),
+    ...checkUniqueEdges(edges, ["architecture", "edges"]),
     ...checkEntry(scenario.architecture, known),
     ...cycleIssues,
     ...checkLoad(scenario),
@@ -155,6 +157,24 @@ function checkEdgeEndpoints(edges: EdgeSpec[], known: Set<string>): GraphIssue[]
     }
   });
   return issues;
+}
+
+/** The same `from -> to` twice is an error at the second one, e.g. `architecture.edges[3]`. */
+function checkUniqueEdges(edges: readonly EdgeSpec[], path: Path): GraphIssue[] {
+  const issues: GraphIssue[] = [];
+  const seen = new Set<string>();
+  edges.forEach((edge, i) => {
+    const key = JSON.stringify([edge.from, edge.to]);
+    if (seen.has(key)) {
+      issues.push({ path: [...path, i], message: duplicateEdge(edge) });
+    }
+    seen.add(key);
+  });
+  return issues;
+}
+
+function duplicateEdge(edge: EdgeSpec): string {
+  return `duplicate edge from "${edge.from}" to "${edge.to}"`;
 }
 
 function checkEntry(architecture: ScenarioShape["architecture"], known: Set<string>): GraphIssue[] {
@@ -242,7 +262,14 @@ function checkLoad(scenario: ScenarioShape): GraphIssue[] {
  * Replays the incident operations in time order (by atTick, then by their
  * order in the file), keeping track of which nodes and edges exist. So an
  * operation may refer to a node added by an earlier `addNode` and may not
- * refer to one removed by an earlier `removeNode`.
+ * refer to one removed by an earlier `removeNode`; likewise `removeEdge` and
+ * `insertNode` need an edge that exists at that point (from the architecture
+ * or an earlier `addNode` or `insertNode`, and not already removed).
+ *
+ * The user's choices are not known here, so incidents are checked against
+ * the scenario as written. An incident that conflicts with an earlier choice
+ * (say, removing app -> db after the user inserted a cache on it) is
+ * rejected at run time instead (simulation/changes.ts).
  *
  * `cycleAlreadyReported` is true when the starting architecture already has
  * a cycle; then addNode does not report it again.
@@ -294,6 +321,17 @@ function checkIncidents(scenario: ScenarioShape, cycleAlreadyReported: boolean):
           break;
         }
 
+        case "removeEdge": {
+          const { from, to } = operation;
+          unknown(from, "from");
+          unknown(to, "to");
+          if (known.has(from) && known.has(to) && !edges.some((edge) => edge.from === from && edge.to === to)) {
+            issues.push({ path: at, message: `there is no edge from "${from}" to "${to}" at this point` });
+          }
+          edges = edges.filter((edge) => edge.from !== from || edge.to !== to);
+          break;
+        }
+
         case "addNode": {
           const added = operation.node.id;
           if (known.has(added)) {
@@ -310,9 +348,36 @@ function checkIncidents(scenario: ScenarioShape, cycleAlreadyReported: boolean):
               issues.push({ path: [...at, "edges", k, "to"], message: entryHasIncomingEdge(entry) });
             }
           });
+          issues.push(...checkUniqueEdges(operation.edges, [...at, "edges"]));
           edges = [...edges, ...operation.edges];
           if (!cycleReported) {
             const cycleIssues = checkNoCycles(edges, [...at, "edges"]);
+            issues.push(...cycleIssues);
+            cycleReported = cycleIssues.length > 0;
+          }
+          break;
+        }
+
+        case "insertNode": {
+          const { from, to } = operation;
+          const added = operation.node.id;
+          unknown(from, "from");
+          unknown(to, "to");
+          const onEdge = (edge: EdgeSpec): boolean => edge.from === from && edge.to === to;
+          if (known.has(from) && known.has(to) && !edges.some(onEdge)) {
+            issues.push({ path: at, message: `there is no edge from "${from}" to "${to}" at this point` });
+          }
+          if (known.has(added)) {
+            issues.push({ path: [...at, "node", "id"], message: `duplicate node id "${added}"` });
+          }
+          known.add(added);
+          edges = edges.flatMap((edge) =>
+            onEdge(edge) ? [{ from, to: added, retries: 0 }, { from: added, to, retries: edge.retries }] : [edge],
+          );
+          // Cannot happen with a fresh id on an existing edge of an acyclic
+          // graph, but checked so the rule holds whatever the input.
+          if (!cycleReported) {
+            const cycleIssues = checkNoCycles(edges, at);
             issues.push(...cycleIssues);
             cycleReported = cycleIssues.length > 0;
           }

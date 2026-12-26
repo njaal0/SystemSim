@@ -5,8 +5,8 @@
 //
 // Adding an index or moving to a bigger server is done later by choices that
 // patch this config (task 7): an index lowers `serviceTimeMs.read` and raises
-// `serviceTimeMs.write`; a bigger server raises `cores` and lowers both
-// service times. There are no flags for that here.
+// `serviceTimeMs.write`; a bigger server raises `cores` (the service times
+// stay the same). There are no flags for that here.
 
 import { z } from "zod";
 
