@@ -161,4 +161,12 @@ describe("mixturePercentiles", () => {
     ];
     expect(mixturePercentiles(paths)).toEqual(mixturePercentiles(paths));
   });
+
+  // Math.min(...own) would throw "Maximum call stack size exceeded" here.
+  it("handles a very large number of paths without spreading them onto the stack", () => {
+    const paths = Array.from({ length: 300_000 }, (_, i) => ({ weight: 1, p50Ms: 10 + (i % 7), p99Ms: 40 + (i % 7) }));
+    const result = mixturePercentiles(paths);
+    expect(result.p50Ms).toBeGreaterThanOrEqual(10);
+    expect(result.p99Ms).toBeLessThanOrEqual(46);
+  });
 });

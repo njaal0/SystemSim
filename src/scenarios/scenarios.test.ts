@@ -18,6 +18,16 @@ import { at, db, firstTick, looksWrong, outcome, run, type Outcome } from "./sce
 /** "Something goes wrong within about 60 seconds" of playback, in ticks. */
 const FIRST_VISIT_TICKS = 60 * ASSUMED_TICKS_PER_SECOND;
 
+describe("playback assumption", () => {
+  // The "goes wrong within 60 s" checks are only as strict as this speed.
+  // Raising it loosens them, so changing it should be a deliberate decision
+  // (docs/design/step-1-engine-tasks.md, "Playback assumption").
+  it("is 3 ticks per second with a 500 ms latency target", () => {
+    expect(ASSUMED_TICKS_PER_SECOND).toBe(3);
+    expect(LATENCY_TARGET_MS).toBe(500);
+  });
+});
+
 /** Errors at or below this are treated as none (floating point leaves e.g. 9.6e-33). */
 const NO_ERRORS = 1e-9;
 

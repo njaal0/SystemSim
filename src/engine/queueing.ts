@@ -52,8 +52,13 @@ function positiveOrZero(x: number): number {
  *
  *   C = c·B / (c − a·(1 − B))
  *
- * This takes c steps and is stable for thousands of servers, including a
+ * This takes at most c steps and is stable for thousands of servers, including a
  * close to c.
+ *
+ * Once k is past a, each step multiplies B by less than a / k, so for a
+ * far below c, B underflows to exactly 0 long before k reaches c (after
+ * about 180 steps for a = 1). From then on every step gives 0 again and the
+ * result is 0, so the loop stops there: same result, bit for bit.
  *
  * Edge cases: with no servers, or a ≥ c (the queue is at or above capacity),
  * every request waits, so the result is 1. With no load the result is 0.
@@ -68,9 +73,25 @@ export function erlangC(servers: number, offeredLoad: number): number {
   let b = 1;
   for (let k = 1; k <= c; k++) {
     b = (a * b) / (k + a * b);
+    if (b === 0) return 0;
   }
   return (c * b) / (c - a * (1 - b));
 }
+
+/**
+ * Above this many servers, `mmcQueue` takes the wait probability as 0
+ * instead of running the Erlang C recurrence, which takes one step per
+ * server. The component configs allow at most MAX_SERVERS (1024, in
+ * scenario/limits.ts), so this only matters for a hand-edited revived state,
+ * where a count such as 1e15 would otherwise never finish a tick.
+ *
+ * Why 0 is right there: mmcQueue evaluates Erlang C at ρ ≤ RHO_MAX. At a
+ * fixed ρ, Erlang C falls as c grows, and at a fixed c it rises with ρ, so
+ * for c above this cap the true value is below C(100,000 servers, ρ = 0.98)
+ * ≈ 1e−10 (a test checks it). Every output that uses it (wait percentiles
+ * and the timeout share) changes by no more than that.
+ */
+export const ERLANG_C_MAX_SERVERS = 100_000;
 
 /**
  * Capacity κ = c / S in requests per second (ADR 0002 item 3). It is 0 when
@@ -172,7 +193,9 @@ export function mmcQueue(servers: number, serviceTimeMs: number, arrivalRps: num
 
   const cappedArrivals = Math.min(arrivals, RHO_MAX * capacity);
   const serviceRatePerServer = capacity / c; // μ, per second
-  const waitProbability = erlangC(c, cappedArrivals / serviceRatePerServer);
+  // Beyond ERLANG_C_MAX_SERVERS the recurrence would take too long, and the
+  // result at ρ ≤ RHO_MAX is below 1e−10 anyway.
+  const waitProbability = c > ERLANG_C_MAX_SERVERS ? 0 : erlangC(c, cappedArrivals / serviceRatePerServer);
   const tailDecayPerSecond = capacity - cappedArrivals; // cμ − λ, at least 2% of κ
   const tail = { waitProbability, tailDecayPerSecond };
   const p50WaitMs = waitPercentileMs(tail, 0.5);

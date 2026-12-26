@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { MAX_SERVERS } from "../scenario/limits.ts";
 import { loadScenario } from "../scenario/load.ts";
 import { step } from "../session.ts";
 import { createSimulation } from "../simulation/create.ts";
@@ -150,6 +151,21 @@ describe("upgradeDatabase", () => {
     expect(upgradeDatabase.notes).toHaveLength(2);
     expect(upgradeDatabase.notes[0]).toMatch(/ceiling/);
     expect(upgradeDatabase.notes[1]).toMatch(/failover or some downtime/);
+  });
+});
+
+// The component configs cap servers and cores at MAX_SERVERS. The choices'
+// own caps sit below it, so a choice can never ask for more; if one did,
+// setConfig would reject it against the same schema, as a "rejected" event.
+describe("choices and MAX_SERVERS", () => {
+  it("cap app servers and cores below MAX_SERVERS", () => {
+    expect(CHOICE_TUNING.maxAppServers).toBeLessThanOrEqual(MAX_SERVERS);
+    expect(CHOICE_TUNING.maxDatabaseCores).toBeLessThanOrEqual(MAX_SERVERS);
+  });
+
+  it("are unavailable at MAX_SERVERS", () => {
+    expect(addAppServer.isAvailable(withConfig("app", { servers: MAX_SERVERS }))).toBe(false);
+    expect(upgradeDatabase.isAvailable(withConfig("db", { cores: MAX_SERVERS }))).toBe(false);
   });
 });
 

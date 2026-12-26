@@ -9,8 +9,20 @@
 
 import { z } from "zod";
 
+import {
+  countRoutes,
+  MAX_AVAILABLE_CHOICES,
+  MAX_EDGES,
+  MAX_INCIDENTS,
+  MAX_NODES,
+  MAX_OPERATIONS_PER_INCIDENT,
+  MAX_REQUESTS_PER_USER_PER_SECOND,
+  MAX_ROUTES,
+  MAX_USERS,
+  tooManyRoutes,
+} from "./limits.ts";
 import { CURRENT_FORMAT_VERSION } from "./migrate.ts";
-import { EdgeSpecSchema, NodeSpecSchema, OperationSchema, type EdgeSpec, type NodeSpec } from "./operation.ts";
+import { EdgeSpecSchema, IdSchema, NodeSpecSchema, OperationSchema, type EdgeSpec, type NodeSpec } from "./operation.ts";
 
 /** Lowercase words joined by single hyphens, e.g. "growing-pains". */
 const SlugSchema = z
@@ -20,6 +32,8 @@ const SlugSchema = z
 const NonNegativeInt = z.number().int().min(0);
 const PositiveInt = z.number().int().positive();
 const NonNegative = z.number().min(0);
+/** A number of users, 0 to MAX_USERS (limits.ts), so the offered rate stays finite. */
+const UserCount = NonNegative.max(MAX_USERS, `at most ${MAX_USERS} users`);
 
 /**
  * The app being simulated. The engine only knows the request classes `read`
@@ -41,36 +55,42 @@ const TimelineSchema = z.strictObject({
   compressedTime: z.string().min(1).optional(),
 });
 
+// The array caps (limits.ts) keep memory bounded. zod checks .max before it
+// parses the elements, so a huge or sparse array gives a single issue.
 const ArchitectureSchema = z.strictObject({
-  nodes: z.array(NodeSpecSchema).min(1, "must have at least one node"),
-  edges: z.array(EdgeSpecSchema),
+  nodes: z.array(NodeSpecSchema).min(1, "must have at least one node").max(MAX_NODES, `at most ${MAX_NODES} nodes`),
+  edges: z.array(EdgeSpecSchema).max(MAX_EDGES, `at most ${MAX_EDGES} edges`),
   /** Id of the node where user traffic enters, e.g. the load balancer. */
-  entry: z.string().min(1),
+  entry: IdSchema,
 });
 
 /** How the number of users changes over the run. */
 const UsersSchema = z.discriminatedUnion("pattern", [
-  z.strictObject({ pattern: z.literal("steady"), users: NonNegative }),
+  z.strictObject({ pattern: z.literal("steady"), users: UserCount }),
   z.strictObject({
     pattern: z.literal("dailyPeak"),
-    base: NonNegative,
-    peak: NonNegative,
+    base: UserCount,
+    peak: UserCount,
     /** Length of one day in ticks; at least 1. */
     periodTicks: PositiveInt,
   }),
   z.strictObject({
     pattern: z.literal("spike"),
-    base: NonNegative,
-    peak: NonNegative,
+    base: UserCount,
+    peak: UserCount,
     atTick: NonNegativeInt,
     durationTicks: PositiveInt,
   }),
-  z.strictObject({ pattern: z.literal("growth"), from: NonNegative, to: NonNegative }),
+  z.strictObject({ pattern: z.literal("growth"), from: UserCount, to: UserCount }),
 ]);
 
 const LoadSchema = z.strictObject({
   users: UsersSchema,
-  requestsPerUserPerSecond: NonNegative,
+  /** 0 to MAX_REQUESTS_PER_USER_PER_SECOND (limits.ts). */
+  requestsPerUserPerSecond: NonNegative.max(
+    MAX_REQUESTS_PER_USER_PER_SECOND,
+    `at most ${MAX_REQUESTS_PER_USER_PER_SECOND} requests per user per second`,
+  ),
   /** Share of requests that are reads; the rest are writes. */
   readRatio: z.number().min(0).max(1),
 });
@@ -79,7 +99,7 @@ const LoadSchema = z.strictObject({
 const IncidentSchema = z.strictObject({
   atTick: NonNegativeInt,
   label: z.string().min(1),
-  operations: z.array(OperationSchema),
+  operations: z.array(OperationSchema).max(MAX_OPERATIONS_PER_INCIDENT, `at most ${MAX_OPERATIONS_PER_INCIDENT} operations`),
 });
 
 const ScenarioShapeSchema = z.strictObject({
@@ -91,9 +111,9 @@ const ScenarioShapeSchema = z.strictObject({
   timeline: TimelineSchema,
   architecture: ArchitectureSchema,
   load: LoadSchema,
-  incidents: z.array(IncidentSchema),
+  incidents: z.array(IncidentSchema).max(MAX_INCIDENTS, `at most ${MAX_INCIDENTS} incidents`),
   /** Ids of the choices the user may make, looked up in the choices registry. */
-  availableChoices: z.array(z.string().min(1)),
+  availableChoices: z.array(IdSchema).max(MAX_AVAILABLE_CHOICES, `at most ${MAX_AVAILABLE_CHOICES} choices`),
 });
 
 type ScenarioShape = z.infer<typeof ScenarioShapeSchema>;
@@ -101,7 +121,7 @@ type ScenarioShape = z.infer<typeof ScenarioShapeSchema>;
 type Path = Array<string | number>;
 
 /** A problem found by a graph check, with the path of the offending field. */
-export interface GraphIssue {
+interface GraphIssue {
   path: Path;
   message: string;
 }
@@ -114,13 +134,16 @@ export interface GraphIssue {
  * - the entry node exists and no edge points into it;
  * - the edges have no cycles (traffic must flow one way, from the entry
  *   point towards the data stores);
+ * - the graph has at most MAX_ROUTES routes, as countRoutes counts them
+ *   (each partial route from the entry and each retried variant; limits.ts);
  * - load-pattern parameters make sense together and with the timeline;
  * - incidents happen within the timeline (0 <= atTick < durationTicks);
  * - incident operations refer to nodes (and, for removeEdge and insertNode,
  *   an edge) that exist at that point, and keep the rules above (no cycles,
- *   no duplicate edges, entry node kept and never pointed into).
+ *   no duplicate edges, entry node kept and never pointed into), and keep
+ *   the graph within MAX_NODES, MAX_EDGES and MAX_ROUTES (limits.ts).
  */
-export function checkGraph(scenario: ScenarioShape): GraphIssue[] {
+function checkGraph(scenario: ScenarioShape): GraphIssue[] {
   const { nodes, edges } = scenario.architecture;
   const known = new Set(nodes.map((node) => node.id));
   const cycleIssues = checkNoCycles(edges, ["architecture", "edges"]);
@@ -130,6 +153,14 @@ export function checkGraph(scenario: ScenarioShape): GraphIssue[] {
     ...checkUniqueEdges(edges, ["architecture", "edges"]),
     ...checkEntry(scenario.architecture, known),
     ...cycleIssues,
+    ...(cycleIssues.length === 0
+      ? checkRoutes(
+          nodes.map((node) => node.id),
+          edges,
+          scenario.architecture.entry,
+          ["architecture", "edges"],
+        )
+      : []),
     ...checkLoad(scenario),
     ...checkIncidents(scenario, cycleIssues.length > 0),
   ];
@@ -232,6 +263,11 @@ function checkNoCycles(edges: readonly EdgeSpec[], path: Path): GraphIssue[] {
   return [{ path, message: `the edges form a cycle involving nodes ${leftOver}` }];
 }
 
+/** At most one issue, at `path`, if the graph has more than MAX_ROUTES routes (limits.ts). */
+function checkRoutes(nodeIds: readonly string[], edges: readonly EdgeSpec[], entry: string, path: Path): GraphIssue[] {
+  return countRoutes(nodeIds, edges, entry) <= MAX_ROUTES ? [] : [{ path, message: tooManyRoutes() }];
+}
+
 /** Checks that the load-pattern parameters make sense together and with the timeline. */
 function checkLoad(scenario: ScenarioShape): GraphIssue[] {
   const users = scenario.load.users;
@@ -273,6 +309,11 @@ function checkLoad(scenario: ScenarioShape): GraphIssue[] {
  *
  * `cycleAlreadyReported` is true when the starting architecture already has
  * a cycle; then addNode does not report it again.
+ *
+ * Limits (limits.ts): the graph may not grow past MAX_NODES or MAX_EDGES at
+ * any operation, nor past MAX_ROUTES after any incident (routes are only
+ * counted while the graph has no cycle). The first limit broken ends the
+ * replay, so a file full of addNodes costs no more than the limits allow.
  */
 function checkIncidents(scenario: ScenarioShape, cycleAlreadyReported: boolean): GraphIssue[] {
   const issues: GraphIssue[] = [];
@@ -297,8 +338,21 @@ function checkIncidents(scenario: ScenarioShape, cycleAlreadyReported: boolean):
     .map((incident, index) => ({ incident, index }))
     .sort((a, b) => a.incident.atTick - b.incident.atTick);
 
+  let overLimit = false;
+  const checkSize = (at: Path): void => {
+    if (known.size > MAX_NODES) {
+      issues.push({ path: at, message: `the graph would have more than ${MAX_NODES} nodes at this point` });
+      overLimit = true;
+    } else if (edges.length > MAX_EDGES) {
+      issues.push({ path: at, message: `the graph would have more than ${MAX_EDGES} edges at this point` });
+      overLimit = true;
+    }
+  };
+
   for (const { incident, index } of inTimeOrder) {
-    incident.operations.forEach((operation, j) => {
+    if (overLimit) break;
+    for (const [j, operation] of incident.operations.entries()) {
+      if (overLimit) break;
       const at: Path = ["incidents", index, "operations", j];
       const unknown = (id: string, ...field: Path): void => {
         if (!known.has(id)) issues.push({ path: [...at, ...field], message: `unknown node "${id}"` });
@@ -350,6 +404,7 @@ function checkIncidents(scenario: ScenarioShape, cycleAlreadyReported: boolean):
           });
           issues.push(...checkUniqueEdges(operation.edges, [...at, "edges"]));
           edges = [...edges, ...operation.edges];
+          checkSize(at);
           if (!cycleReported) {
             const cycleIssues = checkNoCycles(edges, [...at, "edges"]);
             issues.push(...cycleIssues);
@@ -374,6 +429,7 @@ function checkIncidents(scenario: ScenarioShape, cycleAlreadyReported: boolean):
           edges = edges.flatMap((edge) =>
             onEdge(edge) ? [{ from, to: added, retries: 0 }, { from: added, to, retries: edge.retries }] : [edge],
           );
+          checkSize(at);
           // Cannot happen with a fresh id on an existing edge of an acyclic
           // graph, but checked so the rule holds whatever the input.
           if (!cycleReported) {
@@ -384,7 +440,12 @@ function checkIncidents(scenario: ScenarioShape, cycleAlreadyReported: boolean):
           break;
         }
       }
-    });
+    }
+    if (!overLimit && !cycleReported) {
+      const routeIssues = checkRoutes([...known], edges, entry, ["incidents", index]);
+      issues.push(...routeIssues);
+      overLimit = routeIssues.length > 0;
+    }
   }
   return issues;
 }

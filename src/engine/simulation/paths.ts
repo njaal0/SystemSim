@@ -69,8 +69,17 @@
 // Latency is per class: a read path adds up the nodes' READ latencies, a
 // write path their WRITE latencies (components/types.ts).
 //
-// The number of routes can grow quickly in a graph with many diamonds; our
-// graphs have a handful of nodes, so that is not a concern yet.
+// Size. Every route is listed, so chained diamonds give 2^k routes from a
+// graph of 2k nodes, and each crossing of an edge with R retries makes up to
+// R more variants of a route (one per attempt). The graph is therefore capped
+// (scenario/limits.ts): countRoutes counts exactly the routes and variants
+// this file can make (every partial route from the entry to any node, and
+// every retried variant of it; a test in simulation/limits.test.ts checks the
+// two agree), and the scenario schema, addNode/insertNode and `step` (before
+// and after the changes) keep that count at most MAX_ROUTES (64). So one tick
+// handles at most 64 routes per class and lists at most 2 × 64 = 128 paths,
+// each at most MAX_NODES (32) nodes of at most MAX_ID_LENGTH (64)
+// characters. Nothing here recurses; the loops are bounded by those numbers.
 
 import type { ClassLatency, RequestClass, Rates } from "../components/types.ts";
 

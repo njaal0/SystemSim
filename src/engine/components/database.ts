@@ -12,6 +12,7 @@
 
 import { z } from "zod";
 
+import { MAX_SERVERS } from "../scenario/limits.ts";
 import { healthEffect } from "./health.ts";
 import { EMPTY_QUEUE, mixedQueueTick, type QueueState } from "./mixedQueue.ts";
 import { ZERO_RATES } from "./rates.ts";
@@ -28,8 +29,8 @@ const COST = {
 };
 
 export const DatabaseConfigSchema = z.strictObject({
-  /** Number of CPU cores, each serving one query at a time. */
-  cores: z.number().int().min(1).default(4),
+  /** Number of CPU cores, each serving one query at a time; 1 to MAX_SERVERS (scenario/limits.ts). */
+  cores: z.number().int().min(1).max(MAX_SERVERS, `at most ${MAX_SERVERS} cores`).default(4),
   /** Mean time one core spends on one query, per class, in ms. */
   serviceTimeMs: z
     .strictObject({ read: z.number().positive(), write: z.number().positive() })

@@ -52,6 +52,15 @@
 import { getComponentType } from "../components/registry.ts";
 import { positiveOrZero, totalRate, ZERO_RATES } from "../components/rates.ts";
 import type { ClassLatency, Percentiles, Rates } from "../components/types.ts";
+import {
+  countRoutes,
+  MAX_EDGES,
+  MAX_ID_LENGTH,
+  MAX_INCIDENTS,
+  MAX_NODES,
+  MAX_OPERATIONS_PER_INCIDENT,
+  MAX_ROUTES,
+} from "../scenario/limits.ts";
 import { applyChanges, type Action, type ChoiceLookup } from "./changes.ts";
 import { tickGraph } from "./graph.ts";
 import { offeredLoad } from "./load.ts";
@@ -80,10 +89,19 @@ export interface StepResult {
  * Bad actions (malformed, an unknown action type, an unknown or unavailable
  * choice) never throw: they are skipped and reported as "rejected" events in
  * the metrics.
+ *
+ * Throws "corrupt simulation state: …" for a state past the limits (see
+ * `assertWithinLimits`), checked both before the changes and after them, on
+ * the graph that is actually traced.
  */
 export function step(state: SimState, actions: readonly Action[], choices: ChoiceLookup): StepResult {
+  assertWithinLimits(state);
   const changes = applyChanges(state, actions, choices);
   const changed = changes.state;
+  // addNode and insertNode already keep the graph within the limits; this
+  // makes sure, whatever the revived state held, nothing oversized is traced
+  // (see assertWithinLimits for the one way it can still happen).
+  assertWithinLimits(changed);
 
   const offered = scaleRates(
     offeredLoad(changed.load, changed.tick, changed.durationTicks),
@@ -114,6 +132,81 @@ export function step(state: SimState, actions: readonly Action[], choices: Choic
   };
 }
 
+/**
+ * Backstop for the limits (scenario/limits.ts). A state made by
+ * createSimulation and step never breaks them: the scenario schema checks
+ * them at load, and addNode and insertNode reject an operation that would
+ * break them. So only a hand-edited revived state can get here, and it must
+ * give an error, not run the process out of memory tracing millions of paths
+ * (paths.ts) or copying huge ids into every tick's metrics.
+ *
+ * Checks the number of nodes, edges, incidents and operations per incident,
+ * the length of node ids and types and of edge ends, each edge's `retries`
+ * (a non-negative integer: a negative one could otherwise hide routes from
+ * the count) and `retriesInFlight` (an array exactly `retries` long, as
+ * state.ts promises: paths.ts makes one attempt per retry in flight, so
+ * more of them than `retries` would hide routes from the count), and the
+ * route count. The incidents' operations themselves are checked when they
+ * are applied (operations.ts).
+ *
+ * Why check again after the changes? addNode and insertNode check the
+ * limits on the whole graph they produce, but removeEdge and removeNode do
+ * not, since removing never adds a route to an acyclic graph. A revived
+ * state may have a cycle, though, and countRoutes leaves out the nodes on a
+ * cycle and downstream of it. An incident that removes an edge of the cycle
+ * brings those nodes back into the count, so only the second check sees
+ * them (limits.test.ts has that case).
+ */
+function assertWithinLimits(state: SimState): void {
+  if (state.nodes.length > MAX_NODES) throw corruptState("too many nodes");
+  if (state.edges.length > MAX_EDGES) throw corruptState("too many edges");
+  if (!isList(state.incidents)) throw corruptState("incidents is not a list");
+  if (state.incidents.length > MAX_INCIDENTS) throw corruptState("too many incidents");
+  state.incidents.forEach((incident, i) => {
+    if (!isList(incident.operations)) throw corruptState(`incident ${i}'s operations is not a list`);
+    if (incident.operations.length > MAX_OPERATIONS_PER_INCIDENT) {
+      throw corruptState(`incident ${i} has too many operations`);
+    }
+  });
+  state.nodes.forEach((node, i) => {
+    if (!isId(node.id)) throw corruptState(`node ${i} has an invalid id (1 to ${MAX_ID_LENGTH} characters)`);
+    if (!isId(node.type)) throw corruptState(`node ${i} has an invalid type (1 to ${MAX_ID_LENGTH} characters)`);
+  });
+  state.edges.forEach((edge, i) => {
+    if (!isId(edge.from) || !isId(edge.to)) {
+      throw corruptState(`edge ${i} has an invalid end (1 to ${MAX_ID_LENGTH} characters)`);
+    }
+    if (!Number.isInteger(edge.retries) || edge.retries < 0 || !isList(edge.retriesInFlight)) {
+      throw corruptState(`edge ${edge.from} -> ${edge.to} has invalid retries`);
+    }
+    if (edge.retriesInFlight.length !== edge.retries) {
+      throw corruptState(
+        `edge ${edge.from} -> ${edge.to} has ${edge.retriesInFlight.length} retries in flight, ` +
+          `but its retries is ${edge.retries} (the two must match)`,
+      );
+    }
+  });
+  const routes = countRoutes(
+    state.nodes.map((node) => node.id),
+    state.edges,
+    state.entry,
+  );
+  if (!(routes <= MAX_ROUTES)) throw corruptState("too many routes");
+}
+
+/** Array.isArray without narrowing (a type guard would turn a typed array into any[]). */
+function isList(value: unknown): boolean {
+  return Array.isArray(value);
+}
+
+function isId(value: unknown): boolean {
+  return typeof value === "string" && value.length >= 1 && value.length <= MAX_ID_LENGTH;
+}
+
+function corruptState(problem: string): Error {
+  return new Error(`corrupt simulation state: ${problem}`);
+}
+
 interface FlowResult {
   readonly nodes: NodeState[];
   readonly edges: EdgeState[];
@@ -126,15 +219,15 @@ interface FlowResult {
   readonly paths: FlowPath[];
 }
 
-/**
- * failed / (completed + failed): the share of the requests that finished
- * this tick (successfully or for good) that failed. 0 when nothing finished.
- */
 /** Failed requests waiting to be retried in the next tick (in flight on any edge). */
 function pendingRetryRps(edges: readonly EdgeState[]): number {
   return edges.reduce((acc, edge) => acc + totalRate(sumRates(edge.retriesInFlight)), 0);
 }
 
+/**
+ * failed / (completed + failed): the share of the requests that finished
+ * this tick (successfully or for good) that failed. 0 when nothing finished.
+ */
 function errorRate(completedRps: number, failedRps: number): number {
   const finished = completedRps + failedRps;
   return finished > 0 ? failedRps / finished : 0;

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { formatScenarioError } from "./errors.ts";
+import { MAX_EDGES, MAX_NODES } from "./limits.ts";
 import { loadScenario, type LoadScenarioResult } from "./load.ts";
 
 /** A full, valid scenario: an online shop with LB -> app -> db. A fresh copy on every call. */
@@ -256,20 +257,35 @@ describe("loadScenario: graph checks", () => {
     expect(errorsOf(loadScenario(input))).toEqual(['architecture.edges: the edges form a cycle involving nodes "app"']);
   });
 
-  it("loads a chain of 20,000 nodes without overflowing the stack", () => {
+  it("loads a chain of MAX_NODES nodes, and finds a cycle at the far end of it", () => {
     const input = onlineShop();
-    const ids = Array.from({ length: 20_000 }, (_, i) => `n${i}`);
+    const ids = Array.from({ length: MAX_NODES }, (_, i) => `n${i}`);
     input.architecture.nodes = ids.map((id) => ({ id, type: "appServer", config: {} }));
     input.architecture.edges = ids.slice(1).map((id, i) => ({ from: `n${i}`, to: id }));
     input.architecture.entry = "n0";
     input.incidents = [];
     expect(loadScenario(input).ok).toBe(true);
 
-    // ...and still finds a cycle at the far end of it.
-    input.architecture.edges.push({ from: "n19999", to: "n19998" });
+    const last = `n${MAX_NODES - 1}`;
+    const beforeLast = `n${MAX_NODES - 2}`;
+    input.architecture.edges.push({ from: last, to: beforeLast });
     expect(errorsOf(loadScenario(input))).toEqual([
-      'architecture.edges: the edges form a cycle involving nodes "n19998", "n19999"',
+      `architecture.edges: the edges form a cycle involving nodes "${beforeLast}", "${last}"`,
     ]);
+  });
+
+  // A chain this long used to run the heap out of memory on the first step.
+  it("rejects a chain of 20,000 nodes at the node cap, with one error", () => {
+    const input = onlineShop();
+    const ids = Array.from({ length: 20_000 }, (_, i) => `n${i}`);
+    input.architecture.nodes = ids.map((id) => ({ id, type: "appServer", config: {} }));
+    input.architecture.edges = ids.slice(1).map((id, i) => ({ from: `n${i}`, to: id }));
+    input.architecture.entry = "n0";
+    input.incidents = [];
+    const errors = errorsOf(loadScenario(input));
+    expect(errors).toContain(`architecture.nodes: at most ${MAX_NODES} nodes`);
+    expect(errors).toContain(`architecture.edges: at most ${MAX_EDGES} edges`);
+    expect(errors).toHaveLength(2);
   });
 
   it("rejects an empty architecture", () => {
@@ -681,7 +697,17 @@ describe("loadScenario: versions and bad input", () => {
     expect(() => {
       result = loadScenario(input);
     }).not.toThrow();
-    expect(result).toEqual({ ok: false, errors: [{ path: "", message: "could not load scenario: Error: boom" }] });
+    expect(result).toEqual({ ok: false, errors: [{ path: "", message: "could not load scenario: boom" }] });
+  });
+
+  it("keeps the name of an error that is not a plain Error, e.g. a TypeError", () => {
+    const input = Object.defineProperty(onlineShop(), "title", {
+      enumerable: true,
+      get() {
+        throw new TypeError("boom");
+      },
+    });
+    expect(loadScenario(input)).toEqual({ ok: false, errors: [{ path: "", message: "could not load scenario: TypeError: boom" }] });
   });
 
   it("returns an error even when the thrown value cannot be turned into a string", () => {
