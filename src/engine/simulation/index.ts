@@ -11,7 +11,7 @@ export {
 export { createSimulation, type CreateSimulationResult } from "./create.ts";
 export { topologicalOrder } from "./graph.ts";
 export { offeredLoad, usersAt } from "./load.ts";
-export type { NodeMetrics, TickEvent, TickMetrics } from "./metrics.ts";
+export type { NodeMetrics, PathMetrics, TickEvent, TickMetrics } from "./metrics.ts";
 export {
   applyOperation,
   applyOperations,

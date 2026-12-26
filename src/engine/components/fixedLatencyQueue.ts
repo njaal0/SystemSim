@@ -10,7 +10,8 @@
 //
 // The latency reported is `latencyMs + queue wait`. The tiny service time
 // 1 / maxRps is not added on top; `latencyMs` already stands for the time a
-// request spends inside the component.
+// request spends inside the component. Reads and writes do the same work
+// here, so both classes get the same latency.
 //
 // Timeout: the fixed latency uses up part of it, so the queue may only WAIT
 // for what is left, `timeoutMs − latencyMs` (latencyMs adjusted for health).
@@ -26,7 +27,7 @@ import type { z } from "zod";
 
 import { healthEffect } from "./health.ts";
 import { mixedQueueTick, type QueueState } from "./mixedQueue.ts";
-import type { ComponentHealth, Rates } from "./types.ts";
+import type { ClassLatency, ComponentHealth, Percentiles, Rates } from "./types.ts";
 
 export interface FixedLatencyQueueInput {
   /** Maximum throughput in requests per second at full health. */
@@ -47,7 +48,8 @@ export interface FixedLatencyQueueResult {
   readonly failed: Rates;
   /** Read share of the work this tick (backlog and arrivals combined). */
   readonly readShare: number;
-  readonly latency: { readonly p50Ms: number; readonly p99Ms: number };
+  /** The same for both classes: the work is identical. */
+  readonly latency: ClassLatency;
   readonly utilisation: number;
   readonly backlog: number;
 }
@@ -69,20 +71,19 @@ export function fixedLatencyQueueTick(input: FixedLatencyQueueInput): FixedLaten
     timeoutMs: Math.max(0, input.timeoutMs - latencyMs + serviceTimeMs),
   });
 
-  // Wait = queue latency − service time. A down component serves nothing
+  // The fixed latency plus the queue's wait. A down component serves nothing
   // and reports no latency. The final min only matters in the edge case
   // above, where nothing is served anyway.
-  const ownLatency = (queueLatencyMs: number): number =>
-    health.available
-      ? Math.min(input.timeoutMs, latencyMs + Math.max(0, queueLatencyMs - serviceTimeMs))
-      : 0;
+  const ownLatency = (waitMs: number): number =>
+    health.available ? Math.min(input.timeoutMs, latencyMs + waitMs) : 0;
+  const latency: Percentiles = { p50Ms: ownLatency(queue.wait.p50Ms), p99Ms: ownLatency(queue.wait.p99Ms) };
 
   return {
     state: queue.state,
     served: queue.served,
     failed: queue.failed,
     readShare: queue.readShare,
-    latency: { p50Ms: ownLatency(queue.p50Ms), p99Ms: ownLatency(queue.p99Ms) },
+    latency: { read: latency, write: latency },
     utilisation: queue.utilisation,
     backlog: queue.backlog,
   };

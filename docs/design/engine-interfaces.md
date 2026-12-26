@@ -82,9 +82,10 @@ interface ComponentType<Config, State> {
     state: State;
     served: Rates;
     failed: Rates;
-    forwarded: Array<{ to: 'downstream'; rates: Rates }>;  // routed along the node's edges
-    latency: { p50Ms: number; p99Ms: number; byClass?: ... };
-    utilisation: number;
+    forwarded: Rates;                               // part of served sent on; the core splits it equally over the node's edges
+    latency: Record<RequestClass, { p50Ms: number; p99Ms: number }>;  // own latency per class: shared queue wait + that class's service time, ≤ timeout
+    utilisation: number;                            // not capped
+    backlog: number;                                // requests queued at the end of the tick
   };
   monthlyCostUsd(config: Config): number;           // illustrative
 }
@@ -153,13 +154,35 @@ type Action = { type: 'choose'; choiceId: string }          // must be in the sc
 // Each action is checked against ActionSchema (zod). A malformed or unknown
 // action becomes a 'rejected' event ("Unknown action: ..."), never a throw.
 
-interface TickMetrics {
+interface TickMetrics {                             // src/engine/simulation/metrics.ts; all rates in rps
   tick: number;
-  throughputRps: number;
-  errorRate: number;
-  latency: { p50Ms: number; p99Ms: number };        // end-to-end (ADR 0002, item 9)
-  nodes: Record<string, { utilisation: number; arrivalsRps: number; backlog: number; p99Ms: number }>;
-  monthlyCostUsd: number;
+  offeredRps: { total: number; read: number; write: number };  // user traffic after the multiplier
+  completedRps: number;                             // Σ over nodes of served − forwarded
+  failedRps: number;                                // user-facing: failures no one will retry
+  retryRps: number;                                 // retries that reached their target this tick
+  pendingRetryRps: number;                          // failed this tick, retried next tick (not yet failed for good)
+  errorRate: number;                                // failed / (completed + failed); 0 when nothing finished
+  latency: { p50Ms: number; p99Ms: number };        // end-to-end, successful requests only (ADR 0004); 0 when nothing completed
+  paths: Array<{
+    nodes: string[];                                // entry → node where the requests complete
+    class: RequestClass;
+    attempt: number;                                // 0 first try; k ≥ 1 succeeded on retry k (+ k ticks of latency)
+    shareOfCompleted: number;                       // shares sum to 1 when something completed
+    p50Ms: number;                                  // Σ of the nodes' p50s for the class, + retry delay
+    p99Ms: number;                                  // Σ of the nodes' p99s for the class, + retry delay
+  }>;
+  monthlyCostUsd: number;                           // illustrative: Σ of each node's monthlyCostUsd(config)
+  nodes: Record<string, {
+    arrivalsRps: number;
+    servedRps: number;
+    failedRps: number;                              // retried or not
+    forwardedRps: number;
+    utilisation: number;                            // not capped
+    backlog: number;
+    p50Ms: number;                                  // own latency for display: class latencies weighted by served
+    p99Ms: number;
+    health: { status: 'up' | 'degraded' | 'down'; factor: number };
+  }>;
   events: Array<{ kind: 'incident' | 'choice' | 'note' | 'rejected'; text: string }>;
   // A bad action (unknown or unavailable choice, ...) never throws: it becomes a 'rejected' event.
 }

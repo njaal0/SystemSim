@@ -363,6 +363,10 @@ describe("step: behaviour 7, determinism", () => {
     // The run is not trivial: the database was overloaded and retries happened.
     expect(Math.max(...a.metrics.map((m) => node(m, "db").utilisation))).toBeGreaterThan(1);
     expect(Math.max(...a.metrics.map((m) => m.retryRps))).toBeGreaterThan(0);
+    // The end-to-end fields (task 8) are part of the comparison, and vary.
+    expect(new Set(a.metrics.map((m) => m.latency.p99Ms)).size).toBeGreaterThan(100);
+    expect(Math.max(...a.metrics.map((m) => m.errorRate))).toBeGreaterThan(0);
+    expect(a.metrics.every((m) => m.paths.length > 0 && m.monthlyCostUsd > 0)).toBe(true);
   });
 
   it("stringifying and parsing the state mid-run, then carrying on, gives the same metrics", () => {

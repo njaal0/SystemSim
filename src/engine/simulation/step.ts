@@ -19,6 +19,10 @@
 //    - schedules retries, for the next tick, of whatever it failed that
 //      arrived over edges with retries.
 //
+// 4. End-to-end metrics: the paths requests took and their latencies
+//    (paths.ts), combined into one p50 and p99 (percentiles.ts, ADR 0004),
+//    the error rate and the illustrative monthly cost.
+//
 // The core never looks inside a node's config or state, and never names a
 // component type: it only uses the component contract (components/types.ts).
 //
@@ -47,11 +51,13 @@
 
 import { getComponentType } from "../components/registry.ts";
 import { positiveOrZero, totalRate, ZERO_RATES } from "../components/rates.ts";
-import type { Rates } from "../components/types.ts";
+import type { ClassLatency, Percentiles, Rates } from "../components/types.ts";
 import { applyChanges, type Action, type ChoiceLookup } from "./changes.ts";
 import { tickGraph } from "./graph.ts";
 import { offeredLoad } from "./load.ts";
-import type { NodeMetrics, TickMetrics } from "./metrics.ts";
+import type { NodeMetrics, PathMetrics, TickMetrics } from "./metrics.ts";
+import { tracePaths, type FlowPath, type PathNodeInput, type RetryArrival } from "./paths.ts";
+import { mixturePercentiles } from "./percentiles.ts";
 import { addRates, scaleRates, sumRates } from "./rates.ts";
 import { failedShare, retriesDue, scheduleRetries } from "./retries.ts";
 import type { EdgeState, NodeState, SimState } from "./state.ts";
@@ -84,6 +90,8 @@ export function step(state: SimState, actions: readonly Action[], choices: Choic
     positiveOrZero(changed.trafficMultiplier),
   );
   const flow = runFlow(changed, offered);
+  // Retries lost with a removed edge will never be answered: user-facing.
+  const failedRps = flow.failedRps + totalRate(changes.lostRetries);
 
   return {
     state: { ...changed, tick: changed.tick + 1, nodes: flow.nodes, edges: flow.edges },
@@ -91,9 +99,15 @@ export function step(state: SimState, actions: readonly Action[], choices: Choic
       tick: changed.tick,
       offeredRps: { total: totalRate(offered), read: offered.read, write: offered.write },
       completedRps: flow.completedRps,
-      // Retries lost with a removed edge will never be answered: user-facing.
-      failedRps: flow.failedRps + totalRate(changes.lostRetries),
+      failedRps,
       retryRps: flow.retryRps,
+      pendingRetryRps: pendingRetryRps(flow.edges),
+      errorRate: errorRate(flow.completedRps, failedRps),
+      latency: mixturePercentiles(
+        flow.paths.map((path) => ({ weight: path.weightRps, p50Ms: path.p50Ms, p99Ms: path.p99Ms })),
+      ),
+      paths: flow.paths.map((path) => pathMetrics(path, flow.completedRps)),
+      monthlyCostUsd: monthlyCostUsd(changed),
       nodes: flow.nodeMetrics,
       events: changes.events,
     },
@@ -108,6 +122,65 @@ interface FlowResult {
   readonly failedRps: number;
   readonly retryRps: number;
   readonly nodeMetrics: Record<string, NodeMetrics>;
+  /** Every path with its completed traffic this tick (paths.ts). */
+  readonly paths: FlowPath[];
+}
+
+/**
+ * failed / (completed + failed): the share of the requests that finished
+ * this tick (successfully or for good) that failed. 0 when nothing finished.
+ */
+/** Failed requests waiting to be retried in the next tick (in flight on any edge). */
+function pendingRetryRps(edges: readonly EdgeState[]): number {
+  return edges.reduce((acc, edge) => acc + totalRate(sumRates(edge.retriesInFlight)), 0);
+}
+
+function errorRate(completedRps: number, failedRps: number): number {
+  const finished = completedRps + failedRps;
+  return finished > 0 ? failedRps / finished : 0;
+}
+
+/**
+ * A path for the metrics. Its share is its weight divided by completedRps
+ * as step counted it, so the shares sum to 1 exactly when the path weights
+ * add up to completedRps (a test checks this).
+ */
+function pathMetrics(path: FlowPath, completedRps: number): PathMetrics {
+  return {
+    nodes: [...path.nodes],
+    class: path.class,
+    attempt: path.attempt,
+    shareOfCompleted: completedRps > 0 ? path.weightRps / completedRps : 0,
+    p50Ms: path.p50Ms,
+    p99Ms: path.p99Ms,
+  };
+}
+
+/**
+ * A node's latency for display: its class latencies averaged, weighted by
+ * what each class served this tick (an equal weight each when nothing was
+ * served). For a queue below its timeout this is exactly the queue's own
+ * latency at the blended service time (components/mixedQueue.ts). It is a
+ * summary for the node view only; end-to-end latency uses the per-class
+ * numbers (paths.ts).
+ */
+function displayLatency(served: Rates, latency: ClassLatency): Percentiles {
+  const total = totalRate(served);
+  const readWeight = total > 0 && Number.isFinite(total) ? served.read / total : 0.5;
+  const blend = (p: keyof Percentiles): number => readWeight * latency.read[p] + (1 - readWeight) * latency.write[p];
+  return { p50Ms: blend("p50Ms"), p99Ms: blend("p99Ms") };
+}
+
+/**
+ * ILLUSTRATIVE monthly cost: the sum of each node's monthlyCostUsd(config),
+ * looked up through the registry. Not real prices.
+ */
+function monthlyCostUsd(state: SimState): number {
+  return state.nodes.reduce((acc, node) => {
+    const component = getComponentType(node.type);
+    if (component === undefined) throw new Error(`step: node "${node.id}" has unknown type "${node.type}"`);
+    return acc + component.monthlyCostUsd(node.config);
+  }, 0);
 }
 
 /** Runs every node once, in order, passing traffic along the edges. */
@@ -131,10 +204,15 @@ function runFlow(state: SimState, offered: Rates): FlowResult {
 
   send(state.entry, offered);
   let retryRps = 0;
+  const retryArrivals: RetryArrival[] = [];
   for (const edge of edges) {
     const due = retriesDue(edge);
     send(edge.to, due);
     retryRps += totalRate(due);
+    // By attempt, so the paths can add the retry delay (paths.ts).
+    edge.retriesInFlight.forEach((rates, k) => {
+      retryArrivals.push({ from: edge.from, to: edge.to, attempt: k + 1, rates });
+    });
   }
 
   // First attempts carried by each edge this tick (index = edge index).
@@ -145,6 +223,7 @@ function runFlow(state: SimState, offered: Rates): FlowResult {
   const nextNodes = [...nodes];
   const nextEdges = [...edges];
   const nodeMetrics: Record<string, NodeMetrics> = {};
+  const pathNodes = new Map<string, PathNodeInput>();
   let completedRps = 0;
   let failedRps = 0;
 
@@ -166,6 +245,7 @@ function runFlow(state: SimState, offered: Rates): FlowResult {
       tickSeconds: state.tickSeconds,
     });
     nextNodes[index] = { ...node, state: result.state };
+    pathNodes.set(id, { served: result.served, forwarded: result.forwarded, latency: result.latency });
 
     // The node's own completions.
     completedRps += totalRate(result.served) - totalRate(result.forwarded);
@@ -200,11 +280,19 @@ function runFlow(state: SimState, offered: Rates): FlowResult {
       forwardedRps: totalRate(result.forwarded),
       utilisation: result.utilisation,
       backlog: result.backlog,
-      p50Ms: result.latency.p50Ms,
-      p99Ms: result.latency.p99Ms,
+      ...displayLatency(result.served, result.latency),
       health: node.health,
     };
   }
 
-  return { nodes: nextNodes, edges: nextEdges, completedRps, failedRps, retryRps, nodeMetrics };
+  const paths = tracePaths({
+    entry: state.entry,
+    order: graph.order,
+    nodes: pathNodes,
+    outEdges: new Map(graph.order.map((id) => [id, (graph.outEdges.get(id) ?? []).map(({ edge }) => edge.to)])),
+    retries: retryArrivals,
+    tickSeconds: state.tickSeconds,
+  });
+
+  return { nodes: nextNodes, edges: nextEdges, completedRps, failedRps, retryRps, nodeMetrics, paths };
 }

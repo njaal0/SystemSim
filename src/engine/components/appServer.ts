@@ -3,6 +3,8 @@
 // Modelled as one M/M/c queue with `servers` servers that handles both reads
 // and writes (see mixedQueue.ts). Every request it serves needs the next tier
 // (cache or database), so it forwards everything it served.
+// Reads and writes share the queue's wait but each reports its own latency:
+// the wait plus its own service time.
 //
 // Retries are NOT done here. Retrying failed requests is the simulation
 // core's job (task 6): it adds them to the caller's arrivals in the next tick
@@ -63,7 +65,7 @@ export const appServer: ComponentType<AppServerConfig, AppServerState> = {
       failed: queue.failed,
       // Every request served here needs the next tier.
       forwarded: queue.served,
-      latency: { p50Ms: queue.p50Ms, p99Ms: queue.p99Ms },
+      latency: queue.latency,
       utilisation: queue.utilisation,
       backlog: queue.backlog,
     };
