@@ -1,0 +1,141 @@
+# SystemSim: project context
+
+*See how software systems behave under load, failure and growth.*
+
+This is the starting point for anyone working on the codebase, person or agent. It covers why the project exists, the rules it follows, how the code is organised and what comes next. Details live in `docs/`; this file points to them rather than repeating them.
+
+**Owner:** Njål Nordal. **Repo and URL name:** `systemsim`.
+
+## Why it exists
+
+SystemSim is a browser-based simulator. The user picks a scenario, watches a system under load, changes the architecture and sees what happens to latency, errors, throughput and cost.
+
+It is a portfolio project. It shows recruiters and companies what Njål knows about system development, so the code, tests and documentation are judged along with the product.
+
+- **Website and CV visitors** land in the running simulator. The link must be short, stable and readable in print, so it is a subdomain of Njål's website (ADR 0001).
+- **GitHub visitors** land on the README. It should open with a one-line description, a screenshot or short recording, and the live link.
+- **The simulator** links back to the source code and to Njål's website.
+
+## Fixed requirements
+
+Raise a concern rather than quietly changing these.
+
+1. It is a **pure simulator, not a game**: no scores, winning, currency, or random events for drama.
+2. It is **educational**.
+3. Choices have **consequences that could happen in real life**.
+4. It has **scenarios** covering number of users, incidents and scaling choices.
+5. It **starts small but can grow into a large project**: invest in boundaries that are expensive to change later, and leave everything else until it is needed.
+
+## Working principles
+
+- **Njål must be able to explain every important part in an interview.** Prefer readable code over clever code. Record significant decisions as short ADRs in `docs/adr/`.
+- **Keep the architecture simple, with clean boundaries.** Prepare for growth through interfaces, not infrastructure. A project about scaling trade-offs should not be over-engineered itself.
+- **Be honest about accuracy.** Capacities and prices are illustrative unless they have a source. Effects the engine cannot measure honestly (stale data, operational complexity) are shown as written notes, never as invented scores. Known simplifications are listed in ADR 0002 and ADR 0004 and will go on the in-app assumptions page.
+- **Wait until there is a real need** for a backend, accounts, Web Workers or WebAssembly, a plugin system, per-request simulation or more repos.
+
+## Stack
+
+Strict TypeScript, React with Vite, Vitest, ESLint (flat config), zod for runtime validation. SVG for the architecture diagram and uPlot for graphs, both still to come. Deployed as a static site. The UI is in English. See ADR 0001.
+
+```sh
+npm ci
+npm run dev        # Vite dev server
+npm test           # Vitest
+npm run typecheck  # tsc -b over every project
+npm run lint       # ESLint, including the module-boundary rules
+npm run build
+```
+
+CI (`.github/workflows/ci.yml`) runs `npm ci`, typecheck, lint, test and build on every push to any branch and on every pull request.
+
+## Architecture
+
+```
+src/
+  engine/     pure TypeScript simulation: no DOM, no React, deterministic
+  scenarios/  scenario data (JSON) and their tests
+  ui/         React app (placeholder so far)
+```
+
+**Boundaries (ADR 0003).** `ui → engine`, `ui → scenarios` and `scenarios → engine`, nothing else. Other modules import the engine only through `src/engine/index.ts`. ESLint enforces this, and the engine has its own tsconfig with no DOM lib. `tests/boundaries.test.ts` proves the rules work.
+
+**Determinism (ADR 0002).** The engine bans `Math.random`, `Date`, `performance`, `globalThis` and `crypto`. The same scenario and the same actions always give the same results.
+
+**Inside the engine:**
+
+| Path | Role |
+|---|---|
+| `index.ts` | The only public door: `handle`, `loadScenario` and the public types |
+| `api.ts` | `handle(engine, command) → { engine, events }`: the pure message API the UI uses. It never throws, so it can move into a Web Worker |
+| `session.ts` | Binds the choices registry to the core |
+| `queueing.ts` | M/M/c (Erlang C) maths, the fluid backlog, timeouts (ADR 0002) |
+| `scenario/` | The versioned scenario format: zod schema, graph checks, migrations, size limits (`limits.ts`) |
+| `components/` | One `ComponentType` contract and a single registry: load balancer, app server, cache, database |
+| `simulation/` | The core: per-tick graph evaluation, retries, operations, incidents, end-to-end metrics (ADR 0004). It never names a component type, which `tests/simulation-genericity.test.ts` enforces |
+| `choices/` | User choices as recipes that produce operations: add app server, upgrade database, add index, add cache |
+
+**Extension points.**
+- *Component type:* one module, one line in `components/registry.ts`, its tests and later its UI. If it needs more than that, revisit the boundaries.
+- *Choice:* one module in `choices/` and its registration.
+- *Scenario:* a JSON file in `src/scenarios/` that uses existing components and incidents. It needs no engine change.
+
+**Key documents.**
+- `docs/adr/0001`–`0004`: stack and hosting, the flow-based engine, module boundaries, end-to-end latency.
+- `docs/design/engine-interfaces.md`: the scenario format, the component contract, operations and the message API, kept in step with the code.
+- `docs/design/step-1-engine-tasks.md`: the step 1 task list and the playback assumption (3 ticks per second).
+
+## Scenarios
+
+Both use an online shop: reads are "Browse products" and writes are "Place order". The format supports other apps through the scenario's `app` labels.
+
+- **Cold cache:** steady high load. The cache fails and exposes an undersized database that is already indexed. Something goes wrong after about 20 seconds of playback.
+- **Growing pains:** 1,000 to 20,000 users. The database becomes the bottleneck. Adding app servers does not help; an index, a cache or a bigger database each help, with different costs and side effects.
+
+`src/scenarios/scenarios.test.ts` checks each story by comparing outcomes, e.g. that a cache gives fewer errors than an index. `scenarios.calibration.test.ts` records the exact numbers. Updating it is expected when the model is tuned.
+
+## Status and roadmap
+
+Build order:
+
+1. **Engine and tests, no UI:** done. Tasks are in `docs/design/step-1-engine-tasks.md`. Scenario and graph sizes are capped in `src/engine/scenario/limits.ts`, so no input can run the engine out of memory or into a hang.
+2. Diagram and graphs.
+3. Growing pains in the UI.
+4. Cold cache in the UI.
+5. Debriefs, the assumptions page, README, deployment, and share metadata (title, description, preview image).
+6. Side-by-side comparison.
+7. More scenarios: ticket release (sudden spike), retry storm, premature microservices.
+
+**Done when, for the first version:**
+- It runs in a browser from a public link, without login.
+- A first-time visitor sees something go wrong within about 60 seconds.
+- Both scenarios can be completed, and different choices give clearly different outcomes.
+- The engine tests cover the behaviours below.
+- CI runs on every push.
+- The README opens with a description, a visual and the live link, then explains purpose, architecture and trade-offs.
+- The simulator links to the source code and Njål's website.
+- The page has a title, description and preview image for sharing.
+- It is usable on a phone, even if the full experience is designed for desktop.
+
+**Engine behaviours the tests cover:**
+1. Latency rises non-linearly as utilisation approaches 100%.
+2. Backlog grows above capacity and drains below it.
+3. Adding app servers does not raise throughput when the database is the bottleneck.
+4. A higher cache hit rate lowers database load, and a cache failure sends it back.
+5. A cache gives little benefit under a write-heavy load.
+6. Retries increase load on a component that is already failing.
+7. The same inputs always give the same outputs.
+
+## Known follow-ups
+
+- **Wasted work and retry storms.** Timed-out work currently costs the server nothing, so retries add load and slow recovery but cannot cause a retry storm. This must be modelled before the retry-storm scenario (ADR 0002).
+- **Delayed choices.** Upgrades and other choices take effect instantly. A provisioning delay or failover would be more realistic.
+- **UI:** draw a latency-target line on graphs, since p99 is capped at the timeout when saturated. In Growing pains, where time is compressed, show rates rather than totals. Show database arrivals and utilisation so cache warm-up is visible.
+- **Revived load is trusted.** `step` re-checks a revived state's graph and ids but not its load pattern or traffic multiplier, so a hand-edited state can still overflow the offered rate. The scenario schema caps both at load.
+- **Removing a node** with a backlog drops those queued requests from the conservation sum. This is documented and pinned by a test.
+
+## Workflow
+
+- Work on a branch, open a pull request to `main`, and let CI pass before merging.
+- Every change passes `npm run typecheck`, `npm run lint` and `npm test`.
+- Update the matching ADR or `docs/design/engine-interfaces.md` in the same change when behaviour or interfaces change.
+- Update this file in the same change when structure, status, decisions or follow-ups change. Move roadmap items to done as each build step finishes.

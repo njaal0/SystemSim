@@ -1,8 +1,9 @@
 name: CI
 
+# Every push to any branch, plus pull requests (which also test the merge
+# result with main).
 on:
   push:
-    branches: [main]
   pull_request:
 
 permissions:

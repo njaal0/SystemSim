@@ -5,7 +5,7 @@
 
 ## Context
 
-The project starts small but has to be able to grow (HANDOFF section 3). The boundaries that are expensive to change later are these: what the engine knows about, how components plug in, and how the UI talks to the engine.
+The project starts small but has to be able to grow (CLAUDE.md, "Fixed requirements"). The boundaries that are expensive to change later are these: what the engine knows about, how components plug in, and how the UI talks to the engine.
 
 ## Decision
 
@@ -30,7 +30,7 @@ src/
 
 **API style:**
 
-- **Pure core:** `createSimulation(scenario) → SimState` and `step(state, actions) → { state, metrics }`. Plain functions with no side effects.
+- **Pure core:** `createSimulation(scenario)` gives the initial `SimState` (or errors), and `step(state, actions, choices)` gives `{ state, metrics }`. Plain functions with no side effects. These are sketches; the exact signatures are in `docs/design/engine-interfaces.md`.
 - **Serialisable state:** `SimState` is plain JSON data (no classes, functions or `Map`s), so it survives `JSON.stringify` and `JSON.parse`.
 - **Message API on top:** a thin layer, `handle(engine, command) → { engine, events }`, wraps the pure core. The caller holds the engine state; a Web Worker wrapper would hold it inside the worker. The UI uses only this layer. This means the engine can later move into a Web Worker, or be rewritten in another language, without changing the UI.
 

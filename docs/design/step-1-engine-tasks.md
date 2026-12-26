@@ -1,6 +1,6 @@
 # Build step 1: engine and tests, no UI
 
-Each task can be tested on its own. Every task must end with `npm run typecheck`, `npm run lint` and `npm test` passing. The numbers in brackets refer to the behaviours in HANDOFF section 5.
+Each task can be tested on its own. Every task must end with `npm run typecheck`, `npm run lint` and `npm test` passing. The numbers in brackets refer to the engine behaviours listed in CLAUDE.md ("Status and roadmap").
 
 | # | Task | Acceptance criteria |
 |---|---|---|
