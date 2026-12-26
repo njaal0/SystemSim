@@ -2,7 +2,7 @@
 
 import type { core } from "zod";
 
-import { formatPath, type ScenarioError } from "./errors.ts";
+import { describeError, formatPath, type ScenarioError } from "./errors.ts";
 import { migrateToCurrent } from "./migrate.ts";
 import { ScenarioSchema, type Scenario } from "./schema.ts";
 
@@ -31,7 +31,7 @@ export function loadScenario(input: unknown): LoadScenarioResult {
     }
     return { ok: true, scenario: parsed.data };
   } catch (e) {
-    return { ok: false, errors: [{ path: "", message: "could not load scenario: " + String(e) }] };
+    return { ok: false, errors: [{ path: "", message: "could not load scenario: " + describeError(e) }] };
   }
 }
 

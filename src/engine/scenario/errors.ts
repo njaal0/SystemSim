@@ -25,3 +25,19 @@ export function formatPath(path: ReadonlyArray<PropertyKey>): string {
 export function formatScenarioError(error: ScenarioError): string {
   return error.path === "" ? error.message : `${error.path}: ${error.message}`;
 }
+
+/**
+ * Describes a caught value for an error message, e.g. `Error: boom`. Never
+ * throws, even for thrown values whose `toString`, `name` or `message` throw,
+ * so it is safe to use inside the catch blocks that keep loading from throwing.
+ */
+export function describeError(e: unknown): string {
+  try {
+    if (e instanceof Error) {
+      return `${String(e.name)}: ${String(e.message)}`;
+    }
+    return typeof e === "string" ? e : `a thrown value of type ${typeof e}`;
+  } catch {
+    return "unknown error";
+  }
+}

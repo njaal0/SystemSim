@@ -5,7 +5,7 @@
 // CURRENT_FORMAT_VERSION is applied in order, and only then is the result
 // validated against the current schema.
 
-import type { ScenarioError } from "./errors.ts";
+import { describeError, type ScenarioError } from "./errors.ts";
 
 export const CURRENT_FORMAT_VERSION = 1;
 
@@ -94,7 +94,7 @@ export function migrateToCurrent(
     try {
       data = migration(data);
     } catch (e) {
-      return fail("", `migration from format ${from} to ${from + 1} failed: ${String(e)}`);
+      return fail("", `migration from format ${from} to ${from + 1} failed: ${describeError(e)}`);
     }
   }
   return { ok: true, data };

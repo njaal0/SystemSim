@@ -50,8 +50,8 @@ Scenarios are JSON files in `src/scenarios/`. The engine checks them against a z
     "readRatio": 0.9
   },
   "incidents": [
-    // e.g. { "atTick": 300, "label": "Cache node crashes",
-    //        "operations": [{ "op": "setHealth", "node": "cache", "health": "down" }] }
+    // e.g. { "atTick": 300, "label": "Database disk slows down",
+    //        "operations": [{ "op": "setHealth", "node": "db", "health": "degraded", "factor": 0.5 }] }
   ],
   "availableChoices": ["addAppServer", "addDatabaseIndex", "addCache", "upgradeDatabase"]
 }

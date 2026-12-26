@@ -501,6 +501,23 @@ describe("loadScenario: versions and bad input", () => {
     expect(result).toEqual({ ok: false, errors: [{ path: "", message: "could not load scenario: Error: boom" }] });
   });
 
+  it("returns an error even when the thrown value cannot be turned into a string", () => {
+    const input = Object.defineProperty(onlineShop(), "formatVersion", {
+      enumerable: true,
+      get() {
+        throw Object.create(null);
+      },
+    });
+    let result: LoadScenarioResult | undefined;
+    expect(() => {
+      result = loadScenario(input);
+    }).not.toThrow();
+    expect(result).toEqual({
+      ok: false,
+      errors: [{ path: "", message: "could not load scenario: a thrown value of type object" }],
+    });
+  });
+
   it("rejects a misspelled key, pointing at the typo", () => {
     const { title, ...rest } = onlineShop();
     expect(errorsOf(loadScenario({ ...rest, titel: title }))).toEqual([
