@@ -120,12 +120,20 @@ describe("database", () => {
     expect(DatabaseConfigSchema.safeParse({ cores: "4" }).success).toBe(false);
     expect(DatabaseConfigSchema.safeParse({ timeoutMs: 0 }).success).toBe(false);
     expect(DatabaseConfigSchema.safeParse({ index: true }).success).toBe(false);
+    expect(DatabaseConfigSchema.safeParse({ storageGb: 0 }).success).toBe(false);
+    expect(DatabaseConfigSchema.parse({}).storageGb).toBe(100);
   });
 
   it("has a positive cost that grows with cores", () => {
     const small = database.monthlyCostUsd(DatabaseConfigSchema.parse({ cores: 2 }));
     const big = database.monthlyCostUsd(DatabaseConfigSchema.parse({ cores: 16 }));
     expect(small).toBeGreaterThan(0);
+    expect(big).toBeGreaterThan(small);
+  });
+
+  it("costs more with more storage", () => {
+    const small = database.monthlyCostUsd(DatabaseConfigSchema.parse({ storageGb: 100 }));
+    const big = database.monthlyCostUsd(DatabaseConfigSchema.parse({ storageGb: 130 }));
     expect(big).toBeGreaterThan(small);
   });
 });

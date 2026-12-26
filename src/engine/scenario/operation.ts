@@ -9,11 +9,20 @@
 
 import { z } from "zod";
 
+import { MAX_ADD_NODE_EDGES, MAX_ID_LENGTH } from "./limits.ts";
+
+/**
+ * An id: a node id or type, an edge end, the entry or a choice id. 1 to
+ * MAX_ID_LENGTH characters (limits.ts), since each tick's metrics repeat node
+ * ids many times over.
+ */
+export const IdSchema = z.string().min(1).max(MAX_ID_LENGTH, `must be at most ${MAX_ID_LENGTH} characters`);
+
 /** A node in the architecture graph, e.g. `{ id: "db", type: "database", config: {...} }`. */
 export const NodeSpecSchema = z.strictObject({
-  id: z.string().min(1),
+  id: IdSchema,
   /** Component type name, looked up in the component registry. */
-  type: z.string().min(1),
+  type: IdSchema,
   /**
    * Component config. Left as an unknown record here: each component type
    * validates its own config through the component registry.
@@ -26,8 +35,8 @@ export const MAX_EDGE_RETRIES = 5;
 
 /** A directed connection: traffic flows from `from` to `to`. */
 export const EdgeSpecSchema = z.strictObject({
-  from: z.string().min(1),
-  to: z.string().min(1),
+  from: IdSchema,
+  to: IdSchema,
   /**
    * Extra attempts `from` makes when `to` fails a request, 0 to 5. A missing
    * value means 0 (no retries). Retries reach `to` one tick later (ADR 0002
@@ -41,7 +50,7 @@ export const HealthSchema = z.enum(["up", "degraded", "down"]);
 /** Merge `patch` into the node's config. */
 const SetConfigSchema = z.strictObject({
   op: z.literal("setConfig"),
-  node: z.string().min(1),
+  node: IdSchema,
   patch: z.record(z.string(), z.unknown()),
 });
 
@@ -51,22 +60,25 @@ const SetConfigSchema = z.strictObject({
  */
 const SetHealthSchema = z.strictObject({
   op: z.literal("setHealth"),
-  node: z.string().min(1),
+  node: IdSchema,
   health: HealthSchema,
   factor: z.number().min(0).max(1).optional(),
 });
 
-/** Add a node together with the edges that connect it. Each edge must start or end at the new node. */
+/**
+ * Add a node together with the edges that connect it. Each edge must start or
+ * end at the new node. At most MAX_ADD_NODE_EDGES edges (limits.ts).
+ */
 const AddNodeSchema = z.strictObject({
   op: z.literal("addNode"),
   node: NodeSpecSchema,
-  edges: z.array(EdgeSpecSchema),
+  edges: z.array(EdgeSpecSchema).max(MAX_ADD_NODE_EDGES, `at most ${MAX_ADD_NODE_EDGES} edges`),
 });
 
 /** Remove a node and every edge that touches it. */
 const RemoveNodeSchema = z.strictObject({
   op: z.literal("removeNode"),
-  node: z.string().min(1),
+  node: IdSchema,
 });
 
 /**
@@ -76,8 +88,8 @@ const RemoveNodeSchema = z.strictObject({
  */
 const RemoveEdgeSchema = z.strictObject({
   op: z.literal("removeEdge"),
-  from: z.string().min(1),
-  to: z.string().min(1),
+  from: IdSchema,
+  to: IdSchema,
 });
 
 /**
@@ -89,8 +101,8 @@ const RemoveEdgeSchema = z.strictObject({
 const InsertNodeSchema = z.strictObject({
   op: z.literal("insertNode"),
   node: NodeSpecSchema,
-  from: z.string().min(1),
-  to: z.string().min(1),
+  from: IdSchema,
+  to: IdSchema,
 });
 
 export const OperationSchema = z.discriminatedUnion("op", [

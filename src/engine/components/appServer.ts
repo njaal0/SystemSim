@@ -15,6 +15,7 @@
 
 import { z } from "zod";
 
+import { MAX_SERVERS } from "../scenario/limits.ts";
 import { healthEffect } from "./health.ts";
 import { EMPTY_QUEUE, mixedQueueTick, type QueueState } from "./mixedQueue.ts";
 import type { ComponentType } from "./types.ts";
@@ -26,8 +27,8 @@ const COST = {
 };
 
 export const AppServerConfigSchema = z.strictObject({
-  /** Number of identical server instances. */
-  servers: z.number().int().min(1).default(2),
+  /** Number of identical server instances, 1 to MAX_SERVERS (scenario/limits.ts). */
+  servers: z.number().int().min(1).max(MAX_SERVERS, `at most ${MAX_SERVERS} servers`).default(2),
   /** Mean time one server spends on one request, per class, in ms. */
   serviceTimeMs: z
     .strictObject({ read: z.number().positive(), write: z.number().positive() })

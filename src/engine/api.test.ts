@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { handle, MAX_ACTIONS_PER_STEP, MAX_TICKS_PER_STEP, type EngineEvent, type EngineState } from "./api.ts";
+import { MAX_NODES, MAX_ROUTES, MAX_SERVERS } from "./scenario/limits.ts";
 
 /** An online shop, LB -> app -> db, offering two choices. */
 function shop(overrides: Record<string, unknown> = {}): Record<string, unknown> {
@@ -29,6 +30,27 @@ function shop(overrides: Record<string, unknown> = {}): Record<string, unknown> 
     ...overrides,
   };
 }
+
+/**
+ * A "ladder" of k layers of two app servers behind "lb", every node linked to
+ * both nodes of the next layer: 2k + 1 nodes, but 2^(k+1) - 1 routes as
+ * scenario/limits.ts counts them (the partial routes into every node).
+ */
+function ladder(k: number): { nodes: Array<{ id: string; type: string; config: object }>; edges: Array<{ from: string; to: string }> } {
+  const layer = (i: number): string[] => [`a${i}`, `b${i}`];
+  const nodes = [{ id: "lb", type: "loadBalancer", config: {} }];
+  const edges: Array<{ from: string; to: string }> = [];
+  let previous = ["lb"];
+  for (let i = 1; i <= k; i++) {
+    for (const id of layer(i)) nodes.push({ id, type: "appServer", config: {} });
+    for (const from of previous) for (const to of layer(i)) edges.push({ from, to });
+    previous = layer(i);
+  }
+  return { nodes, edges };
+}
+
+/** The tallest ladder within MAX_NODES (2k + 1 <= MAX_NODES): far over MAX_ROUTES. */
+const TALLEST_LADDER = Math.floor((MAX_NODES - 1) / 2);
 
 /** Runs the commands in order, from no engine, and returns the final engine and all events. */
 function runAll(commands: unknown[], start: EngineState | null = null): { engine: EngineState | null; events: EngineEvent[] } {
@@ -241,6 +263,136 @@ describe("handle: errors, never throws", () => {
     const result = handle(corrupt, { type: "step", ticks: 3 });
     expect(result.engine).toBe(corrupt);
     expect(result.events).toEqual([{ type: "error", message: expect.stringContaining("corrupt simulation state") as string }]);
+  });
+
+  // Within the node cap, and a few KB of JSON, but 2^(k+1) - 1 routes. Before
+  // the route cap (scenario/limits.ts), a ladder of 22 ran the heap out of
+  // memory on the first step.
+  it("gives error events when loading the tallest ladder of chained diamonds within the node cap", () => {
+    const { nodes, edges } = ladder(TALLEST_LADDER);
+    const result = handle(null, { type: "load", scenario: shop({ architecture: { nodes, edges, entry: "lb" }, availableChoices: [] }) });
+    expect(result.engine).toBeNull();
+    expect(result.events).toEqual([
+      { type: "error", path: "architecture.edges", message: expect.stringContaining(`more than ${MAX_ROUTES} routes`) as string },
+    ]);
+  });
+
+  it("gives an error event, not a crash, when stepping a revived state with too many routes", () => {
+    const revived = JSON.parse(JSON.stringify(loadedEngine())) as EngineState;
+    const app = revived.current.nodes.find((n) => n.id === "app");
+    const lb = revived.current.nodes.find((n) => n.id === "lb");
+    if (app === undefined || lb === undefined) throw new Error("missing nodes");
+    const { nodes, edges } = ladder(TALLEST_LADDER);
+    const corrupt: EngineState = {
+      ...revived,
+      current: {
+        ...revived.current,
+        nodes: nodes.map((n) => (n.id === "lb" ? lb : { ...app, id: n.id })),
+        edges: edges.map((e) => ({ ...e, retries: 0, retriesInFlight: [] })),
+      },
+    };
+    const result = handle(corrupt, { type: "step", ticks: 1 });
+    expect(result.engine).toBe(corrupt);
+    expect(result.events).toEqual([{ type: "error", message: expect.stringContaining("corrupt simulation state: too many routes") as string }]);
+  });
+
+  // The reproduction from review. retries: -1e15 on lb -> app made the route
+  // count hugely negative, so an incident at the current tick could build
+  // fully linked layers: 16,386 paths in one tick (or a stack overflow in
+  // percentiles.ts), and more with bigger caps.
+  it("gives an error event for a revived state with negative retries, before any incident grows the graph", () => {
+    const revived = JSON.parse(JSON.stringify(loadedEngine())) as EngineState;
+    const layers = Math.floor((MAX_NODES - revived.current.nodes.length) / 2);
+    const operations = [];
+    for (let i = 1; i <= layers; i++) {
+      for (const id of [`x${i}`, `y${i}`]) {
+        const above = i === 1 ? ["app"] : [`x${i - 1}`, `y${i - 1}`];
+        operations.push({ op: "addNode", node: { id, type: "appServer", config: {} }, edges: above.map((from) => ({ from, to: id })) });
+      }
+    }
+    const corrupt: EngineState = {
+      ...revived,
+      current: {
+        ...revived.current,
+        edges: revived.current.edges.map((e, i) => (i === 0 ? { ...e, retries: -1e15 } : e)),
+        incidents: [{ atTick: revived.current.tick, label: "layers", operations } as EngineState["current"]["incidents"][number]],
+      },
+    };
+    expect(corrupt.current.edges[0]).toMatchObject({ from: "lb", to: "app" });
+    const result = handle(corrupt, { type: "step", ticks: 1 });
+    expect(result.engine).toBe(corrupt);
+    expect(result.events).toEqual([
+      { type: "error", message: expect.stringContaining("corrupt simulation state: edge lb -> app has invalid retries") as string },
+    ]);
+  });
+
+  // The reproduction from review. 60 retries in flight on an edge whose
+  // retries is 0 used to be counted as 60 retries, so every step said "too
+  // many routes", which hid the real fault.
+  it("gives one clear error event for retries in flight that do not match the edge's retries", () => {
+    const revived = JSON.parse(JSON.stringify(loadedEngine())) as EngineState;
+    const add = { op: "addNode", node: { id: "extra", type: "appServer", config: {} }, edges: [{ from: "lb", to: "extra" }] };
+    const corrupt: EngineState = {
+      ...revived,
+      current: {
+        ...revived.current,
+        edges: revived.current.edges.map((e, i) =>
+          i === 0 ? { ...e, retriesInFlight: Array.from({ length: 60 }, () => ({ read: 1, write: 1 })) } : e,
+        ),
+        incidents: [{ atTick: revived.current.tick, label: "add", operations: [add] } as EngineState["current"]["incidents"][number]],
+      },
+    };
+    expect(corrupt.current.edges[0]).toMatchObject({ from: "lb", to: "app", retries: 0 });
+    const result = handle(corrupt, { type: "step", ticks: 1 });
+    expect(result.engine).toBe(corrupt);
+    expect(result.events).toEqual([
+      {
+        type: "error",
+        message: "corrupt simulation state: edge lb -> app has 60 retries in flight, but its retries is 0 (the two must match)",
+      },
+    ]);
+  });
+
+  // servers and cores used to have no upper bound. The Erlang C recurrence
+  // takes one step per server, many times per node per tick, so servers: 1e15
+  // loaded fine and then never finished a tick.
+  it.each([
+    ["servers", "app", "architecture.nodes[1].config.servers", "servers"],
+    ["cores", "db", "architecture.nodes[2].config.cores", "cores"],
+  ])("rejects %s above MAX_SERVERS at load", (field, id, path, unit) => {
+    const nodes = (shop().architecture as { nodes: Array<{ id: string; config: object }> }).nodes.map((n) =>
+      n.id === id ? { ...n, config: { ...n.config, [field]: 1e15 } } : n,
+    );
+    const architecture = { ...(shop().architecture as object), nodes };
+    const result = handle(null, { type: "load", scenario: shop({ architecture }) });
+    expect(result.engine).toBeNull();
+    expect(result.events).toEqual([{ type: "error", path, message: `at most ${MAX_SERVERS} ${unit}` }]);
+  });
+
+  it("rejects an incident setConfig with servers above MAX_SERVERS at load", () => {
+    const incidents = [{ atTick: 5, label: "Scale", operations: [{ op: "setConfig", node: "app", patch: { servers: 1e15 } }] }];
+    const result = handle(null, { type: "load", scenario: shop({ incidents }) });
+    expect(result.engine).toBeNull();
+    expect(result.events).toEqual([
+      { type: "error", path: "incidents[0].operations[0].patch.servers", message: `at most ${MAX_SERVERS} servers` },
+    ]);
+  });
+
+  it("accepts servers and cores of exactly MAX_SERVERS", () => {
+    const nodes = (shop().architecture as { nodes: Array<{ id: string; config: object }> }).nodes.map((n) =>
+      n.id === "app" ? { ...n, config: { ...n.config, servers: MAX_SERVERS } } : n.id === "db" ? { ...n, config: { ...n.config, cores: MAX_SERVERS } } : n,
+    );
+    const result = handle(null, { type: "load", scenario: shop({ architecture: { ...(shop().architecture as object), nodes } }) });
+    expect(result.events.map((e) => e.type)).toEqual(["loaded"]);
+  });
+
+  it("finishes a step quickly for a revived state with 1e15 servers and cores", { timeout: 1000 }, () => {
+    const revived = JSON.parse(JSON.stringify(loadedEngine())) as EngineState;
+    const huge = (n: EngineState["current"]["nodes"][number]) =>
+      n.id === "app" ? { ...n, config: { ...(n.config as object), servers: 1e15 } } : n.id === "db" ? { ...n, config: { ...(n.config as object), cores: 1e15 } } : n;
+    const corrupt: EngineState = { ...revived, current: { ...revived.current, nodes: revived.current.nodes.map(huge) } };
+    const result = handle(corrupt, { type: "step", ticks: 10 });
+    expect(result.events.map((e) => e.type)).toEqual(["ticked"]);
   });
 
   it.each([

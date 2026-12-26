@@ -1,0 +1,340 @@
+// Headless check of the built-in scenarios (step 1, task 10).
+//
+// Each scenario is driven through `handle()`, exactly as the UI will drive it
+// (see scenarioRuns.ts). The tests here are relational: they assert the
+// stories the scenarios are meant to tell, so a change to the data or the
+// engine that breaks a story fails here. The exact numbers are recorded in
+// scenarios.calibration.test.ts, which is expected to change when tuning.
+// All numbers are illustrative (see the scenario files).
+
+import { describe, expect, it } from "vitest";
+
+import { handle, type TickMetrics } from "../engine";
+import coldCache from "./cold-cache.json";
+import growingPains from "./growing-pains.json";
+import { ASSUMED_TICKS_PER_SECOND, getScenario, LATENCY_TARGET_MS, scenarios } from "./index.ts";
+import { at, db, firstTick, looksWrong, outcome, run, type Outcome } from "./scenarioRuns.ts";
+
+/** "Something goes wrong within about 60 seconds" of playback, in ticks. */
+const FIRST_VISIT_TICKS = 60 * ASSUMED_TICKS_PER_SECOND;
+
+describe("playback assumption", () => {
+  // The "goes wrong within 60 s" checks are only as strict as this speed.
+  // Raising it loosens them, so changing it should be a deliberate decision
+  // (docs/design/step-1-engine-tasks.md, "Playback assumption").
+  it("is 3 ticks per second with a 500 ms latency target", () => {
+    expect(ASSUMED_TICKS_PER_SECOND).toBe(3);
+    expect(LATENCY_TARGET_MS).toBe(500);
+  });
+});
+
+/** Errors at or below this are treated as none (floating point leaves e.g. 9.6e-33). */
+const NO_ERRORS = 1e-9;
+
+/** The two measures of how a run looked to visitors. */
+const MEASURES = ["ticksP99OverTarget", "meanErrorRate"] as const;
+
+/**
+ * Asserts that `ranked` (best first) gets strictly worse on `measure`, by at
+ * least `minRatio` between neighbours.
+ */
+function expectClearRanking(ranked: readonly Outcome[], measure: keyof Outcome, minRatio: number): void {
+  for (let i = 1; i < ranked.length; i++) {
+    const better = ranked[i - 1]![measure];
+    const worse = ranked[i]![measure];
+    expect(worse).toBeGreaterThan(0);
+    expect(worse).toBeGreaterThanOrEqual(minRatio * better);
+  }
+}
+
+describe("scenario list", () => {
+  it("lists Cold cache first (it goes wrong fastest), then Growing pains, with titles and summaries", () => {
+    expect(scenarios.map(({ id, title, summary }) => ({ id, title, summary }))).toEqual([
+      { id: "cold-cache", title: "Cold cache", summary: coldCache.summary },
+      { id: "growing-pains", title: "Growing pains", summary: growingPains.summary },
+    ]);
+  });
+
+  it("finds a scenario by id for deep links", () => {
+    expect(getScenario("growing-pains")?.data).toBe(scenarios[1]?.data);
+    expect(getScenario("no-such-scenario")).toBeUndefined();
+  });
+
+  it.each(scenarios)("$id loads through handle without errors", ({ id, data }) => {
+    const { engine, events } = handle(null, { type: "load", scenario: data });
+    expect(events).toEqual([expect.objectContaining({ type: "loaded", scenario: expect.objectContaining({ id }) as unknown })]);
+    expect(engine).not.toBeNull();
+  });
+});
+
+describe("Growing pains", () => {
+  // Users grow linearly from 1,000 to 20,000 over 600 ticks; offered load
+  // goes from 50 to 1,000 rps. Time is compressed: each tick stands for one
+  // representative second of a period of about 6 months / 600. The db
+  // (2 cores, 8 ms reads, 10 ms writes) tops out at about 244 rps, so with no
+  // choices it saturates around tick 120 (about 4,900 users). The app servers
+  // (4 × ~3 ms) handle about 1,250 rps, so they never become the bottleneck.
+  const PROACTIVE_TICK = 30;
+  const REACTIVE_TICK = 150;
+  const none = () => run(growingPains);
+  const proactive = (...choices: string[]) => run(growingPains, choices, PROACTIVE_TICK);
+  const reactive = (...choices: string[]) => run(growingPains, choices, REACTIVE_TICK);
+
+  it("runs the whole 600-tick timeline", () => {
+    for (const metrics of [none(), proactive("addCache"), reactive("addCache")]) expect(metrics).toHaveLength(600);
+  });
+
+  describe("with no choices", () => {
+    it("starts healthy: an error rate under 0.1% for the first 100 ticks", () => {
+      // Not exactly 0: a few requests time out at random even below capacity.
+      expect(Math.max(...none().slice(0, 100).map((m) => m.errorRate))).toBeLessThan(0.001);
+    });
+
+    it("visibly goes wrong within 60 s of playback", () => {
+      // Recorded: end-to-end p99 passes 500 ms at tick 117 (39 s at 3 ticks
+      // per second); the error rate passes 1% at tick 147 (49 s).
+      const wrong = firstTick(none(), looksWrong);
+      expect(wrong).toBeGreaterThan(100);
+      expect(wrong).toBeLessThanOrEqual(FIRST_VISIT_TICKS);
+      expect(firstTick(none(), (m) => m.errorRate > 0.01)).toBeLessThanOrEqual(FIRST_VISIT_TICKS);
+    });
+
+    it("the database, not the app servers, becomes the bottleneck", () => {
+      expect(o(none()).peakDbUtilisation).toBeGreaterThan(1);
+      expect(Math.max(...none().map((m) => m.nodes["app"]?.utilisation ?? Number.NaN))).toBeLessThan(1);
+      expect(at(none(), 599).errorRate).toBeGreaterThan(0.5);
+    });
+  });
+
+  describe("choices made early (tick 30)", () => {
+    it("addAppServer: no improvement, because the db caps throughput, and it costs more", () => {
+      const base = o(none());
+      const more = o(proactive("addAppServer"));
+      for (const measure of MEASURES) {
+        expect(Math.abs(more[measure] - base[measure])).toBeLessThanOrEqual(0.05 * base[measure]);
+      }
+      expect(more.peakDbUtilisation).toBeGreaterThan(1);
+      expect(more.finalCostUsd).toBeGreaterThan(base.finalCostUsd);
+    });
+
+    it("doing nothing, an index, a cache and an upgrade give clearly different outcomes on both measures", () => {
+      // Recorded ranking, best first: cache, index, upgrade, none. The
+      // smallest gap between neighbours is about 1.5× (ticks over target,
+      // upgrade vs none).
+      const ranked = [proactive("addCache"), proactive("addDatabaseIndex"), proactive("upgradeDatabase"), none()].map(o);
+      for (const measure of MEASURES) expectClearRanking(ranked, measure, 1.3);
+    });
+
+    it("addDatabaseIndex: reads get faster, writes slightly slower, and it costs a little storage", () => {
+      const pathP50 = (m: TickMetrics, cls: "read" | "write"): number => {
+        const path = m.paths.find((p) => p.class === cls && p.attempt === 0 && p.nodes.join(">") === "lb>app>db");
+        if (path === undefined) throw new Error(`no ${cls} path lb>app>db at tick ${m.tick}`);
+        return path.p50Ms;
+      };
+      // Just after the choice, while neither db has a queue to speak of.
+      const tick = PROACTIVE_TICK + 1;
+      const withIndex = at(proactive("addDatabaseIndex"), tick);
+      const without = at(none(), tick);
+      // Recorded: read 12 ms -> 6 ms, write 16 ms -> 17.5 ms (lb + app + db).
+      expect(pathP50(withIndex, "read")).toBeLessThanOrEqual(0.5 * pathP50(without, "read"));
+      expect(pathP50(withIndex, "write")).toBeGreaterThan(pathP50(without, "write"));
+      expect(pathP50(withIndex, "write")).toBeLessThan(1.25 * pathP50(without, "write"));
+      // The index takes extra storage, so it costs more, but less than any other choice.
+      const cost = o(proactive("addDatabaseIndex")).finalCostUsd;
+      expect(cost).toBeGreaterThan(o(none()).finalCostUsd);
+      expect(cost).toBeLessThan(o(proactive("addAppServer")).finalCostUsd);
+    });
+
+    it("addCache: lower db load and p50 mid-run, after a short cold start; writes still reach the db", () => {
+      const cached = proactive("addCache");
+      expect(at(cached, 300).latency.p50Ms).toBeLessThan(at(none(), 300).latency.p50Ms);
+      expect(db(at(cached, 300)).arrivalsRps).toBeLessThan(0.5 * db(at(none(), 300)).arrivalsRps);
+      // Writes still go to the db: at least the whole write rate arrives there.
+      expect(db(at(cached, 300)).arrivalsRps).toBeGreaterThanOrEqual(at(cached, 300).offeredRps.write);
+      // Cold start: the db load falls only as the cache warms up.
+      expect(db(at(cached, PROACTIVE_TICK)).arrivalsRps).toBeCloseTo(at(cached, PROACTIVE_TICK).offeredRps.total, 6);
+      expect(db(at(cached, PROACTIVE_TICK + 60)).arrivalsRps).toBeLessThan(
+        db(at(cached, PROACTIVE_TICK + 10)).arrivalsRps,
+      );
+    });
+
+    it("upgradeDatabase: the most expensive single choice, and one upgrade is not enough by 20,000 users", () => {
+      const cost = (metrics: TickMetrics[]): number => o(metrics).finalCostUsd;
+      // Recorded ordering: upgrade > cache > app server > index > none.
+      expect(cost(proactive("upgradeDatabase"))).toBeGreaterThan(cost(proactive("addCache")));
+      expect(cost(proactive("addCache"))).toBeGreaterThan(cost(proactive("addAppServer")));
+      // Vertical scaling buys headroom but has a ceiling: the db still saturates.
+      const upgraded = o(proactive("upgradeDatabase"));
+      expect(upgraded.peakDbUtilisation).toBeGreaterThan(1);
+      expect(upgraded.ticksP99OverTarget).toBeGreaterThan(0);
+      expect(upgraded.meanErrorRate).toBeGreaterThan(0.01);
+    });
+
+    it("upgrade twice: only just keeps up, at well over the cost of one upgrade", () => {
+      const twice = o(proactive("upgradeDatabase", "upgradeDatabase"));
+      // Recorded: peak db utilisation 1.02 in the last ticks, with the backlog
+      // still too small to time out; no ticks over target, no failures.
+      expect(twice.failedRequestSeconds).toBeLessThan(1);
+      expect(twice.ticksP99OverTarget).toBe(0);
+      expect(twice.peakDbUtilisation).toBeGreaterThanOrEqual(0.9);
+      expect(twice.peakDbUtilisation).toBeLessThanOrEqual(1.1);
+      expect(twice.finalCostUsd).toBeGreaterThan(o(proactive("upgradeDatabase")).finalCostUsd);
+    });
+
+    it("index + cache: no failures over the whole run, for the cost of the cache plus the index's storage", () => {
+      const combo = o(proactive("addDatabaseIndex", "addCache"));
+      expect(combo.failedRequestSeconds).toBeLessThan(1);
+      expect(combo.meanErrorRate).toBeLessThan(NO_ERRORS);
+      expect(combo.ticksP99OverTarget).toBe(0);
+      expect(combo.peakDbUtilisation).toBeLessThan(1);
+      const indexStorage = o(proactive("addDatabaseIndex")).finalCostUsd - o(none()).finalCostUsd;
+      expect(combo.finalCostUsd).toBeCloseTo(o(proactive("addCache")).finalCostUsd + indexStorage, 6);
+    });
+  });
+
+  describe("choices made after errors start (tick 150)", () => {
+    // The visitor reacts to what they see. By tick 150 the error rate has
+    // been over 1% for a few ticks. The engine applies a choice instantly
+    // (no provisioning delay or migration time; see ADR 0002, "Known simplifications"),
+    // so relief from the index and the upgrade is immediate here; a real
+    // index build or server move takes time.
+    /** How soon after the choice the error rate must be back under 1%, in ticks (10 s of playback). */
+    const RECOVERY_TICKS = 10 * ASSUMED_TICKS_PER_SECOND;
+
+    const recoveredAt = (metrics: TickMetrics[]): number =>
+      firstTick(metrics, (m) => m.tick > REACTIVE_TICK && m.errorRate < 0.01);
+
+    it("the choice is made after errors have started", () => {
+      expect(at(none(), REACTIVE_TICK - 1).errorRate).toBeGreaterThan(0.01);
+    });
+
+    it.each(["addDatabaseIndex", "addCache", "upgradeDatabase"])(
+      "%s brings the error rate under 1% within 30 ticks",
+      (choice) => {
+        const recovered = recoveredAt(reactive(choice));
+        expect(recovered).toBeGreaterThan(REACTIVE_TICK);
+        expect(recovered).toBeLessThanOrEqual(REACTIVE_TICK + RECOVERY_TICKS);
+      },
+    );
+
+    it("the cache recovers more slowly than the index or the upgrade, because it starts cold", () => {
+      // Recorded: index and upgrade recover at tick 151, the cache at tick 169.
+      const cache = recoveredAt(reactive("addCache"));
+      expect(cache).toBeGreaterThan(recoveredAt(reactive("addDatabaseIndex")) + 5);
+      expect(cache).toBeGreaterThan(recoveredAt(reactive("upgradeDatabase")) + 5);
+    });
+
+    it("addAppServer does not help: the error rate stays over 1% to the end", () => {
+      expect(recoveredAt(reactive("addAppServer"))).toBe(-1);
+      expect(o(reactive("addAppServer")).meanErrorRate).toBeGreaterThanOrEqual(0.95 * o(none()).meanErrorRate);
+    });
+
+    it("each fix only buys time as users keep growing: errors return, first after the upgrade, last after the cache", () => {
+      // Recorded: errors over 1% again at tick 311 (upgrade), 437 (index), 548 (cache).
+      const returnsAt = (metrics: TickMetrics[]) => {
+        const recovered = recoveredAt(metrics);
+        return firstTick(metrics, (m) => m.tick > recovered && m.errorRate > 0.01);
+      };
+      const upgrade = returnsAt(reactive("upgradeDatabase"));
+      const index = returnsAt(reactive("addDatabaseIndex"));
+      const cache = returnsAt(reactive("addCache"));
+      expect(upgrade).toBeGreaterThan(REACTIVE_TICK + RECOVERY_TICKS);
+      expect(index).toBeGreaterThan(upgrade);
+      expect(cache).toBeGreaterThan(index);
+    });
+
+    it("the outcomes still rank clearly differently", () => {
+      // Same ranking as choosing early: cache, index, upgrade, none. The mean
+      // error rate keeps a gap of at least 1.3× between neighbours. Ticks over
+      // target are closer at the good end, for two reasons: every run has the
+      // same ~33 bad ticks before the choice, and a cache added under heavy
+      // load starts cold, so it needs longer to take effect (151 ticks over
+      // target after the choice here, against 114 when added at tick 30).
+      // Recorded 184 (cache) vs 226 (index), about 1.23×, so that measure is
+      // only required to be clearly ordered.
+      const ranked = [reactive("addCache"), reactive("addDatabaseIndex"), reactive("upgradeDatabase"), none()].map(o);
+      expectClearRanking(ranked, "meanErrorRate", 1.3);
+      expectClearRanking(ranked, "ticksP99OverTarget", 1.15);
+    });
+  });
+});
+
+describe("Cold cache", () => {
+  // Steady 1,000 rps (20,000 users × 0.05 rps, 90% reads); one tick is one
+  // real second. The database is already indexed (reads 2 ms = 8 × 0.25,
+  // writes 11.5 ms = 10 × 1.15, 130 GB), so an index is not on offer. The
+  // warm cache answers 90% of reads, so the db (2 cores) sees about 190 rps
+  // and runs at about 75%. Without the cache it gets all 1,000 rps, about
+  // 150% of its capacity before the retry on cache -> db adds more. The cache
+  // crashes at tick 60 and is back, empty, at tick 120; it warms up over 90
+  // seconds, so the db recovers gradually.
+  const OUTAGE_START = 60;
+  const OUTAGE_END = 120;
+  const none = () => run(coldCache);
+  const before = (metrics: TickMetrics[]) => metrics.slice(0, OUTAGE_START);
+  const outage = (metrics: TickMetrics[]) => metrics.slice(OUTAGE_START, OUTAGE_END);
+
+  it("says the database is already indexed, which is why no index is offered", () => {
+    expect(coldCache.summary).toMatch(/already indexed/);
+    expect(coldCache.availableChoices).not.toContain("addDatabaseIndex");
+  });
+
+  it("the db is fine (about 75% utilised) before the outage and over 100% utilised during it", () => {
+    for (const m of before(none())) {
+      expect(db(m).utilisation).toBeGreaterThan(0.7);
+      expect(db(m).utilisation).toBeLessThan(0.8);
+    }
+    expect(outage(none()).every((m) => db(m).utilisation > 1)).toBe(true);
+  });
+
+  it("visibly goes wrong within 60 s of playback, when the cache fails", () => {
+    // Recorded: end-to-end p99 passes 500 ms at tick 60, the outage's first
+    // tick (20 s at 3 ticks per second); the error rate passes 1% at tick 65
+    // (22 s).
+    expect(before(none()).every((m) => m.errorRate < NO_ERRORS && m.latency.p99Ms < LATENCY_TARGET_MS)).toBe(true);
+    const wrong = firstTick(none(), looksWrong);
+    expect(wrong).toBeGreaterThanOrEqual(OUTAGE_START);
+    expect(wrong).toBeLessThanOrEqual(FIRST_VISIT_TICKS);
+    expect(Math.max(...outage(none()).map((m) => m.errorRate))).toBeGreaterThan(0.2);
+  });
+
+  it("after the cache is back, the db recovers gradually as the cache warms up", () => {
+    for (let tick = OUTAGE_END + 1; tick <= OUTAGE_END + 60; tick++) {
+      expect(db(at(none(), tick)).arrivalsRps).toBeLessThan(db(at(none(), tick - 1)).arrivalsRps);
+    }
+    // Not at once: errors are still over 1% some ticks after the cache is back.
+    expect(at(none(), OUTAGE_END + 10).errorRate).toBeGreaterThan(0.01);
+    // Errors fade out and the system ends where it started.
+    expect(at(none(), 299).errorRate).toBeLessThan(NO_ERRORS);
+    expect(db(at(none(), 299)).arrivalsRps).toBeCloseTo(db(at(none(), 0)).arrivalsRps, 6);
+  });
+
+  it("upgrading the db before the outage (tick 30) lets it survive, at a higher cost", () => {
+    const upgraded = o(run(coldCache, ["upgradeDatabase"], 30));
+    expect(upgraded.failedRequestSeconds).toBeLessThan(0.1 * o(none()).failedRequestSeconds);
+    expect(upgraded.ticksP99OverTarget).toBe(0);
+    expect(upgraded.peakDbUtilisation).toBeLessThan(1);
+    expect(upgraded.finalCostUsd).toBeGreaterThan(o(none()).finalCostUsd);
+  });
+
+  it("upgrading during the outage (tick 70) cuts it short (the engine applies upgrades instantly; see ADR 0002)", () => {
+    // A real database move takes time and often a failover, so this relief is
+    // faster than it would be in practice.
+    const late = o(run(coldCache, ["upgradeDatabase"], 70));
+    expect(late.failedRequestSeconds).toBeLessThan(0.5 * o(none()).failedRequestSeconds);
+    expect(late.failedRequestSeconds).toBeGreaterThan(o(run(coldCache, ["upgradeDatabase"], 30)).failedRequestSeconds);
+  });
+
+  it("adding an app server does not help: the db is the bottleneck", () => {
+    const more = o(run(coldCache, ["addAppServer"], 30));
+    const base = o(none());
+    expect(Math.abs(more.failedRequestSeconds - base.failedRequestSeconds)).toBeLessThanOrEqual(
+      0.05 * base.failedRequestSeconds,
+    );
+    expect(more.finalCostUsd).toBeGreaterThan(base.finalCostUsd);
+  });
+});
+
+function o(metrics: TickMetrics[]): Outcome {
+  return outcome(metrics);
+}

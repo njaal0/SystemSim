@@ -107,7 +107,7 @@ describe("migrateToCurrent with a fake migration table", () => {
     }).not.toThrow();
     expect(result).toEqual({
       ok: false,
-      errors: [{ path: "", message: "migration from format 1 to 2 failed: Error: boom" }],
+      errors: [{ path: "", message: "migration from format 1 to 2 failed: boom" }],
     });
   });
 

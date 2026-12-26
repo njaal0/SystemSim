@@ -16,7 +16,7 @@
 //
 // Each write invalidates a cached entry, so the more of the traffic is
 // writes, the fewer reads find a valid entry. This is why a cache helps
-// little under a write-heavy load (HANDOFF behaviour 5). writeShare is the
+// little under a write-heavy load (engine behaviour 5 in CLAUDE.md). writeShare is the
 // share of writes in the work the cache handles this tick, its backlog and
 // arrivals combined (see mixedQueue.ts), so it stays right while a backlog
 // drains with nothing new arriving.

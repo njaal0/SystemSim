@@ -5,7 +5,7 @@
 
 ## Context
 
-SystemSim is a portfolio project that runs in the browser. Reviewers will judge the code and the product, and Njål has to be able to explain both. It needs no backend (see HANDOFF section 3, "Wait until there is a real need"). The link will be printed on a CV, so it must not change when the hosting does.
+SystemSim is a portfolio project that runs in the browser. Reviewers will judge the code and the product, and Njål has to be able to explain both. It needs no backend (see CLAUDE.md, "Working principles": wait until there is a real need). The link will be printed on a CV, so it must not change when the hosting does.
 
 ## Decision
 

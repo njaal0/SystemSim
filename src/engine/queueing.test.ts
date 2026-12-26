@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 
+import { MAX_SERVERS } from "./scenario/limits.ts";
 import {
+  ERLANG_C_MAX_SERVERS,
   MAX_TIMEOUT_MS,
   RHO_MAX,
   backlogWaitMs,
@@ -85,6 +87,38 @@ describe("erlangC", () => {
     expect(erlangC(0, 1)).toBe(1);
     expect(erlangC(Number.NaN, 1)).toBe(1);
     expect(erlangC(4, Number.NaN)).toBe(0);
+  });
+
+  // The loop stops once B underflows to 0, which gives the same 0 the full
+  // loop would: this is what makes a light load on many servers cheap.
+  it("gives exactly 0 for a light load on many servers, and quickly", { timeout: 1000 }, () => {
+    expect(erlangC(1024, 1)).toBe(0);
+    expect(erlangC(1e15, 100)).toBe(0);
+  });
+});
+
+// mmcQueue skips the recurrence above ERLANG_C_MAX_SERVERS and takes C as 0.
+// That is only honest if the true value there is negligible: Erlang C at
+// ρ ≤ RHO_MAX falls as c grows, so the value at the cap bounds all above it.
+describe("the Erlang C guard", () => {
+  it("sits far above the component configs' MAX_SERVERS", () => {
+    expect(MAX_SERVERS).toBeLessThan(ERLANG_C_MAX_SERVERS);
+  });
+
+  it("drops a wait probability below 1e-10 at the cap", () => {
+    const atCap = erlangC(ERLANG_C_MAX_SERVERS, RHO_MAX * ERLANG_C_MAX_SERVERS);
+    expect(atCap).toBeGreaterThan(0);
+    expect(atCap).toBeLessThan(1e-10);
+    // ...and Erlang C at ρ = RHO_MAX does fall with c.
+    expect(erlangC(ERLANG_C_MAX_SERVERS / 10, (RHO_MAX * ERLANG_C_MAX_SERVERS) / 10)).toBeGreaterThan(atCap);
+  });
+
+  it("gives a finite queue with no wait for 1e15 servers at the highest utilisation, quickly", { timeout: 1000 }, () => {
+    // S = 10 ms, so κ = 1e17 rps; arrivals far above RHO_MAX·κ.
+    const queue = mmcQueue(1e15, 10, 1e18);
+    for (const value of Object.values(queue)) expect(Number.isFinite(value)).toBe(true);
+    expect(queue.waitProbability).toBe(0);
+    expect(queue.p99WaitMs).toBe(0);
   });
 });
 

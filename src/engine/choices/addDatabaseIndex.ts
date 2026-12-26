@@ -1,4 +1,4 @@
-// Add an index: reads get much faster, writes a little slower.
+// Add an index: reads get much faster, writes a little slower, and it takes storage.
 
 import { database, DatabaseConfigSchema } from "../components/database.ts";
 import type { SimState } from "../simulation/state.ts";
@@ -21,8 +21,8 @@ export const addDatabaseIndex: Choice = {
   },
 
   /**
-   * Scales both service times. `serviceTimeMs` is replaced as a whole
-   * (setConfig merges shallowly), so the patch gives both classes.
+   * Scales both service times and the storage. `serviceTimeMs` is replaced
+   * as a whole (setConfig merges shallowly), so the patch gives both classes.
    */
   operations(state) {
     const db = target(state);
@@ -32,7 +32,8 @@ export const addDatabaseIndex: Choice = {
       read: read * CHOICE_TUNING.indexReadServiceFactor,
       write: write * CHOICE_TUNING.indexWriteServiceFactor,
     };
-    return [{ op: "setConfig", node: db.node.id, patch: { serviceTimeMs } }];
+    const storageGb = db.config.storageGb * CHOICE_TUNING.indexStorageFactor;
+    return [{ op: "setConfig", node: db.node.id, patch: { serviceTimeMs, storageGb } }];
   },
 
   notes: [

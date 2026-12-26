@@ -34,14 +34,19 @@ export function formatScenarioError(error: ScenarioError): string {
 }
 
 /**
- * Describes a caught value for an error message, e.g. `Error: boom`. Never
- * throws, even for thrown values whose `toString`, `name` or `message` throw,
- * so it is safe to use inside the catch blocks that keep loading from throwing.
+ * Describes a caught value for an error message. A plain Error gives just its
+ * message, e.g. `boom`; any other kind keeps its name in front, e.g.
+ * `TypeError: x is not a function`, since that says it was a bug rather than
+ * a reported problem. Never throws, even for thrown values whose `toString`,
+ * `name` or `message` throw, so it is safe to use inside the catch blocks
+ * that keep loading from throwing.
  */
 export function describeError(e: unknown): string {
   try {
     if (e instanceof Error) {
-      return `${String(e.name)}: ${String(e.message)}`;
+      const name = String(e.name);
+      const message = String(e.message);
+      return name === "Error" ? message : `${name}: ${message}`;
     }
     return typeof e === "string" ? e : `a thrown value of type ${typeof e}`;
   } catch {

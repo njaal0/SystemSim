@@ -43,7 +43,7 @@ describe("cache", () => {
     expect(effectiveHitRate(0.8, 2, -1)).toBeCloseTo(0.8, 12);
   });
 
-  // HANDOFF behaviour 4, component level.
+  // Engine behaviour 4, component level.
   it("forwards fewer reads at a higher hit rate", () => {
     const arrivals = { read: 950, write: 50 };
     const low = step(arrivals, UP, CacheConfigSchema.parse({ hitRate: 0.5 }));
@@ -130,7 +130,7 @@ describe("cache", () => {
     expect(step(arrivals, { status: "degraded", factor: 0 })).toEqual(step(arrivals, DOWN));
   });
 
-  // HANDOFF behaviour 5.
+  // Engine behaviour 5.
   it("reduces database-bound traffic much less for a 50/50 mix than for 95/5", () => {
     const readHeavy = { read: 950, write: 50 };
     const mixed = { read: 500, write: 500 };
@@ -144,7 +144,7 @@ describe("cache", () => {
     expect(reduction(readHeavy)).toBeGreaterThan(3 * reduction(mixed));
   });
 
-  // HANDOFF behaviour 5, at the database: chain the cache into a database.
+  // Engine behaviour 5, at the database: chain the cache into a database.
   it("lowers database utilisation much less for a 50/50 mix than for 95/5", () => {
     const db = DatabaseConfigSchema.parse({}); // 4 cores, reads 5 ms, writes 10 ms
     const dbUtilisation = (arrivals: Rates): number =>

@@ -8,7 +8,8 @@
 //
 // Rejections. An operation that cannot be applied (not a valid operation at
 // all, an unknown node, an invalid config, removing the entry node, an edge
-// that would close a cycle or duplicate another, ...) leaves the state as it
+// that would close a cycle or duplicate another, a graph grown past the
+// limits in scenario/limits.ts, ...) leaves the state as it
 // was and comes back as `{ ok: false, errors }`. Every operation is first
 // checked against OperationSchema, because operations reach this file from
 // places the type checker cannot vouch for: a saved state's incidents, or a
@@ -34,6 +35,7 @@ import { getComponentType, parseComponentConfig } from "../components/registry.t
 import { ZERO_RATES } from "../components/rates.ts";
 import type { Rates } from "../components/types.ts";
 import { formatPath, joinPath } from "../scenario/errors.ts";
+import { countRoutes, MAX_EDGES, MAX_NODES, MAX_ROUTES, tooManyRoutes } from "../scenario/limits.ts";
 import { OperationSchema, type EdgeSpec, type NodeSpec, type Operation } from "../scenario/operation.ts";
 import { topologicalOrder } from "./graph.ts";
 import { addRates } from "./rates.ts";
@@ -144,7 +146,8 @@ function setHealth(
  * Appends a node (up, config validated by its type, state from its type's
  * `initialState`) and its edges. The same rules as the scenario file hold:
  * each edge must touch the new node, no edge may point into the entry node,
- * no two edges may have the same ends, and the edges may not form a cycle.
+ * no two edges may have the same ends, the edges may not form a cycle, and
+ * the graph must stay within the limits (scenario/limits.ts).
  * A missing `retries` means 0; a new edge has nothing in flight.
  */
 function addNode(state: SimState, spec: NodeSpec, edgeSpecs: readonly EdgeSpec[]): ApplyOperationResult {
@@ -168,9 +171,12 @@ function addNode(state: SimState, spec: NodeSpec, edgeSpecs: readonly EdgeSpec[]
   if (errors.length > 0) return { ok: false, errors };
 
   const edges = [...state.edges, ...edgeSpecs.map(newEdge)];
+  const tooBig = sizeError(nodes, edges);
+  if (tooBig !== undefined) return reject("", tooBig);
   const duplicate = firstDuplicateEdge(edges);
   if (duplicate !== undefined) return reject("edges", duplicateEdge(duplicate));
   if (hasCycle(nodes, edges)) return reject("edges", "the edges would form a cycle");
+  if (tooManyRoutesIn(state.entry, nodes, edges)) return reject("", tooManyRoutes());
   return changed(state, { nodes, edges });
 }
 
@@ -179,7 +185,7 @@ function addNode(state: SimState, spec: NodeSpec, edgeSpecs: readonly EdgeSpec[]
  * by `from -> node` (no retries) and `node -> to`, which keeps the old edge's
  * `retries` and its `retriesInFlight`. Those retries were on their way to
  * `to` and still get there next tick, so nothing is lost. The node itself is
- * built as in addNode.
+ * built as in addNode, and the graph must stay within the limits.
  */
 function insertNode(state: SimState, spec: NodeSpec, from: string, to: string): ApplyOperationResult {
   const old = state.edges.find((edge) => edge.from === from && edge.to === to);
@@ -191,10 +197,13 @@ function insertNode(state: SimState, spec: NodeSpec, from: string, to: string): 
   const edges = state.edges.flatMap((edge) =>
     edge === old ? [newEdge({ from, to: spec.id, retries: 0 }), { ...old, from: spec.id }] : [edge],
   );
+  const tooBig = sizeError(nodes, edges);
+  if (tooBig !== undefined) return reject("", tooBig);
   const duplicate = firstDuplicateEdge(edges);
   if (duplicate !== undefined) return reject("", duplicateEdge(duplicate));
   // Cannot happen for a new node on an edge of an acyclic graph; checked anyway.
   if (hasCycle(nodes, edges)) return reject("", "the edges would form a cycle");
+  if (tooManyRoutesIn(state.entry, nodes, edges)) return reject("", tooManyRoutes());
   return changed(state, { nodes, edges });
 }
 
@@ -314,6 +323,27 @@ function newEdge(spec: EdgeSpec): EdgeState {
 /** All retries in flight on these edges. */
 function inFlight(edges: readonly EdgeState[]): Rates {
   return edges.map(retriesDue).reduce(addRates, ZERO_RATES);
+}
+
+// Limits (scenario/limits.ts). Only addNode and insertNode grow the graph,
+// so only they check them: the sizes first (cheap), the routes once the
+// graph is known to have no cycle. The operation schema already caps the
+// edges of one addNode.
+
+/** Why a grown graph has too many nodes or edges, or undefined. */
+function sizeError(nodes: readonly NodeState[], edges: readonly EdgeState[]): string | undefined {
+  if (nodes.length > MAX_NODES) return `the graph would have more than ${MAX_NODES} nodes`;
+  if (edges.length > MAX_EDGES) return `the graph would have more than ${MAX_EDGES} edges`;
+  return undefined;
+}
+
+function tooManyRoutesIn(entry: string, nodes: readonly NodeState[], edges: readonly EdgeState[]): boolean {
+  const routes = countRoutes(
+    nodes.map((n) => n.id),
+    edges,
+    entry,
+  );
+  return !(routes <= MAX_ROUTES);
 }
 
 function hasCycle(nodes: readonly NodeState[], edges: readonly EdgeState[]): boolean {

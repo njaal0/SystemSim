@@ -1,9 +1,9 @@
-# Proposal: scenario format, component interface, engine interface
+# Engine interfaces: scenario format, component contract, message API
 
-- **Status:** Draft for Njål's review
+- **Status:** Accepted; describes the engine as built in step 1, and is kept in step with the code
 - **Date:** 2026-12-26
 
-The code below shows the shape of each interface, not the final code. The decisions behind it are in ADRs 0001–0003.
+The code below shows the shape of each interface; the source in `src/engine/` is the final word. The decisions behind it are in ADRs 0001–0004.
 
 ## Decisions from the owner (2026-12-26)
 
@@ -61,6 +61,7 @@ Scenarios are JSON files in `src/scenarios/`. The engine checks them against a z
 - **Migration:** a table `migrations[n]` upgrades format `n` to `n+1`. When loading, the engine applies migrations in order up to the current version, then validates.
 - **Debrief text** sits next to the scenario JSON, not inside the engine.
 - **Numbers are illustrative.** Capacities and prices are marked as such in the UI.
+- **Limits** (`engine/scenario/limits.ts`). Memory use must stay bounded, so that a small file can never crash the engine: `handle` turns exceptions into error events, but nothing can catch running out of memory or a stack overflow in a worker. The caps are: at most 32 nodes and 256 edges (in the architecture and after any incident or choice), 100 incidents, 32 operations per incident, 32 available choices, 16 edges per `addNode`, 64 routes, and ids of at most 64 characters (node ids and types, edge ends, the entry, the node references in operations, and choice ids; each tick's metrics repeat node ids once per path and per node). Numbers that drive the work per tick are capped too: at most 1,024 `servers` or `cores` (Erlang C loops once per server; `mmcQueue` also skips the loop above 100,000 servers, where the wait probability is below 1e-10), and at most 1e8 users and 1,000 requests per user per second, so the offered rate stays finite. Array caps are checked before the elements, so a huge or sparse array gives one error. The route cap is needed because the engine traces every route from the entry each tick (end-to-end latency, ADR 0004), and chained diamonds give 2^k routes from 2k nodes: 15 of them fit in 31 nodes and would give 65,535. The count is not of end-to-end routes: each partial route from the entry (to any node, so a 10-node chain counts 10) and each retried variant counts once (a route over edges with R₁, R₂, … retries counts 1 + ΣRᵢ times; negative retries count as 0). That is exactly what the path tracing builds (a test checks they agree), so one tick lists at most 2 × 64 paths. Every node counts at least one route, so the route cap must stay at or above the node cap. The schema rejects a scenario over a cap at load, including the graph after each incident; at run time an `addNode` or `insertNode` that would break one is rejected; and `step` refuses a revived state that breaks one (including too many incidents or operations, an over-long id, a negative or malformed `retries`, or `retriesInFlight` that is not exactly `retries` long) with a "corrupt simulation state" error, checking both before the tick's changes and after them, on the graph it is about to trace.
 
 ## 2. Component interface
 
@@ -70,6 +71,7 @@ type Rates = Record<RequestClass, number>;          // requests per second
 
 interface ComponentType<Config, State> {
   type: string;                                     // "cache"
+  label: string;                                    // "Cache", for the UI
   configSchema: z.ZodType<Config>;
   initialState(config: Config): State;              // plain JSON
   step(input: {
@@ -96,9 +98,9 @@ What each first-version component does:
 | Type | Behaviour |
 |---|---|
 | `loadBalancer` | Passes traffic through with a small fixed latency. Returns errors when no healthy server is behind it. |
-| `appServer` | M/M/c queue with `servers` instances. Applies timeouts and, optionally, retries towards the next component. |
+| `appServer` | M/M/c queue with `servers` instances. Applies timeouts. (Retries belong to edges, not to components: see `retries` in section 1.) |
 | `cache` | Serves everything it accepts. Read hits (`hitRate × reads`, scaled down by warmth and the write share) end at the cache; misses and all writes are forwarded. Writes invalidate entries, which lowers the hit rate when the load is write-heavy. When the cache goes down it is bypassed: everything arriving or queued counts as served and is forwarded, nothing fails, and the hit rate drops to 0. When it comes back, it starts cold and warms up gradually. |
-| `database` | M/M/c queue with `cores`, and separate service times for reads and writes. An index lowers read time and raises write time. A bigger server means more cores (the service times stay the same). |
+| `database` | M/M/c queue with `cores`, and separate service times for reads and writes. An index lowers read time, raises write time and uses more storage (`storageGb`, which adds to the illustrative cost). A bigger server means more cores (the service times stay the same). |
 
 ## 3. Operations, incidents and choices
 
@@ -238,9 +240,11 @@ interface ChoiceInfo { id: string; label: string; description: string; available
 //    TickEvent in ticked.metrics[0].events. The UI must look there.
 ```
 
-## Open points for your review
+## Settled modelling choices
+
+These were open points in the first draft. All are decided; the simplifications among them are listed in ADR 0002, "Known simplifications".
 
 1. **ρmax = 0.98** for joining the steady-state and backlog models (ADR 0002, item 6). The cost is a small flat stretch in latency between 98% and 100% utilisation.
-2. **Retries take one tick (one simulated second)** to come back. This is simple and deterministic. A retry storm builds up over a few seconds rather than instantly.
-3. **Thread holding is left out of the first version.** A slow database does not use up app-server capacity. Scenario 3 ("slow query in a release") would need it later.
+2. **Retries take one tick (one simulated second)** to come back. This is simple and deterministic. Retries add load to a failing component and slow its recovery, but timed-out work is free, so a retry storm cannot happen yet. Modelling wasted work is planned before the retry-storm scenario (ADR 0002).
+3. **Thread holding is left out of the first version.** A slow database does not use up app-server capacity. A later "slow query in a release" scenario would need it.
 4. **Compressed time** in Growing pains: 600 ticks stand for about 6 months of growth, and the UI labels it.

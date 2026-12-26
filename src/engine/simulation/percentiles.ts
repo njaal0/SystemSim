@@ -139,9 +139,14 @@ export function mixturePercentiles(paths: readonly WeightedLatency[]): { p50Ms: 
    * answer is hi.
    */
   const quantile = (q: number): number => {
-    const own = parts.map((part) => shiftedExponentialQuantile(part.fit, q));
-    let lo = Math.min(...own);
-    let hi = Math.max(...own);
+    // A plain loop, not Math.min(...own): spreading a large array overflows the stack.
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (const part of parts) {
+      const own = shiftedExponentialQuantile(part.fit, q);
+      lo = Math.min(lo, own);
+      hi = Math.max(hi, own);
+    }
     if (cdf(lo) >= q) return lo;
     for (let i = 0; i < BISECTION_STEPS; i++) {
       const mid = (lo + hi) / 2;

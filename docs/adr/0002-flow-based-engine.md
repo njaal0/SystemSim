@@ -46,4 +46,5 @@ The engine is a **fluid (flow) model** that advances in fixed time steps called 
   - Timeouts are slightly understated while a backlog is building but has not yet reached its limit (item 7).
   - Timed-out work is free: a server never spends time on a request whose caller has given up. So retries add load and delay recovery but never reduce goodput, and a retry storm (metastable failure) cannot happen in the first version. Modelling wasted work is planned before the retry-storm scenario.
   - Retries go straight to the failing node and react only to failures at that node, so layered retry multiplication across several hops is not modelled (item 8).
+  - Choices take effect on the tick they are made: no provisioning delay, index build time or database failover. A new cache still starts cold. A delayed or disruptive upgrade is a planned follow-up.
 - Individual-request simulation stays under "wait until there is a real need".

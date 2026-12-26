@@ -326,6 +326,31 @@ describe("applyOperation: removeNode and removeEdge", () => {
   });
 });
 
+// state.ts promises that an edge's retriesInFlight is always `retries` long,
+// and step rejects a state where it is not. Every operation must keep it.
+describe("operations keep retriesInFlight exactly `retries` long", () => {
+  it("through every kind of operation, with retries in flight", () => {
+    const operations: Operation[] = [
+      { op: "setConfig", node: "app", patch: { servers: 3 } },
+      { op: "setHealth", node: "db", health: "degraded", factor: 0.5 },
+      { op: "insertNode", node: { id: "cache", type: "cache", config: {} }, from: "app", to: "db" },
+      { op: "addNode", node: { id: "app2", type: "appServer", config: {} }, edges: [{ from: "lb", to: "app2" }, { from: "app2", to: "db", retries: 3 }] },
+      { op: "removeEdge", from: "app2", to: "db" },
+      { op: "addNode", node: { id: "db2", type: "database", config: {} }, edges: [{ from: "app2", to: "db2", retries: 5 }] },
+      { op: "removeNode", node: "db2" },
+    ];
+    let state = withRetriesInFlight();
+    expect(totalRate(retriesDue(state.edges[1]!))).toBeGreaterThan(0);
+    for (const operation of operations) {
+      state = applied(applyOperation(state, operation)).state;
+      for (const edge of state.edges) expect(edge.retriesInFlight).toHaveLength(edge.retries);
+      // ...and a tick afterwards keeps it too.
+      state = step(state).state;
+      for (const edge of state.edges) expect(edge.retriesInFlight).toHaveLength(edge.retries);
+    }
+  });
+});
+
 describe("applyOperations", () => {
   const insertCache: Operation[] = [
     { op: "removeEdge", from: "app", to: "db" },
