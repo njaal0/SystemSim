@@ -17,7 +17,7 @@ describe("component registry", () => {
     const result = parseComponentConfig("database", { cores: 8 });
     expect(result).toEqual({
       ok: true,
-      config: { cores: 8, serviceTimeMs: { read: 5, write: 10 }, timeoutMs: 5000 },
+      config: { cores: 8, serviceTimeMs: { read: 5, write: 10 }, timeoutMs: 5000, storageGb: 100 },
     });
   });
 

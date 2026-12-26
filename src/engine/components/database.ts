@@ -6,9 +6,9 @@
 // the wait plus its own service time.
 //
 // Adding an index or moving to a bigger server is done later by choices that
-// patch this config (task 7): an index lowers `serviceTimeMs.read` and raises
-// `serviceTimeMs.write`; a bigger server raises `cores` (the service times
-// stay the same). There are no flags for that here.
+// patch this config (task 7): an index lowers `serviceTimeMs.read`, raises
+// `serviceTimeMs.write` and takes extra `storageGb`; a bigger server raises
+// `cores` (the service times stay the same). There are no flags for that here.
 
 import { z } from "zod";
 
@@ -19,10 +19,12 @@ import type { ComponentType } from "./types.ts";
 
 // ILLUSTRATIVE costs, not real prices. They only make choices comparable.
 const COST = {
-  /** Monthly base cost of a managed database (storage, backups). */
-  baseUsd: 50,
+  /** Monthly base cost of a managed database (backups, management). */
+  baseUsd: 30,
   /** Extra monthly cost per CPU core. */
   perCoreUsd: 40,
+  /** Monthly cost per GB of storage (data plus indexes). */
+  perStorageGbUsd: 0.2,
 };
 
 export const DatabaseConfigSchema = z.strictObject({
@@ -34,6 +36,8 @@ export const DatabaseConfigSchema = z.strictObject({
     .default({ read: 5, write: 10 }),
   /** Queries that cannot finish within this time fail, in ms. */
   timeoutMs: z.number().positive().default(5_000),
+  /** Disk space for the data and its indexes, in GB. Only affects cost. */
+  storageGb: z.number().positive().default(100),
 });
 
 export type DatabaseConfig = z.infer<typeof DatabaseConfigSchema>;
@@ -71,5 +75,6 @@ export const database: ComponentType<DatabaseConfig, DatabaseState> = {
     };
   },
 
-  monthlyCostUsd: (config) => COST.baseUsd + COST.perCoreUsd * config.cores,
+  monthlyCostUsd: (config) =>
+    COST.baseUsd + COST.perCoreUsd * config.cores + COST.perStorageGbUsd * config.storageGb,
 };

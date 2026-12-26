@@ -15,6 +15,8 @@ Each task can be tested on its own. Every task must end with `npm run typecheck`
 | 9 | **Message API and serialisable state.** | `handle` covers load, step and reset. Stringifying and parsing the state mid-run, then carrying on, gives the same results as an uninterrupted run. Invalid scenarios come back as `error` events, not exceptions. |
 | 10 | **Headless scenario check:** draft Growing pains and Cold cache as data and run them in tests. | In Growing pains, doing nothing, adding an index, adding a cache, and upgrading the database give clearly different p99 and error rate. In Cold cache, the cache failure makes database utilisation go above 100%. |
 
+**Playback assumption:** the UI plays scenarios at an assumed default of 3 ticks per second (`ASSUMED_TICKS_PER_SECOND` in `src/scenarios/index.ts`, shared by the UI and the scenario tests). The "a first-time visitor sees something go wrong within about 60 seconds" check is measured against that: 60 s ≈ 180 ticks. "Goes wrong" means what the visitor sees: the end-to-end p99 is above the 500 ms latency target (`LATENCY_TARGET_MS`), or more than 1% of requests fail.
+
 **Dependencies between tasks:** 1 → (2, 3, 4) → 5 → 6 → (7, 8) → 9 → 10. Tasks 2, 3 and 4 touch different files and can run in parallel.
 
 **Dependencies to install in task 1:** react, react-dom, zod, vite, typescript, vitest, eslint, typescript-eslint, @vitejs/plugin-react.

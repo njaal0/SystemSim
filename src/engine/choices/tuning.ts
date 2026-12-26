@@ -15,4 +15,6 @@ export const CHOICE_TUNING = {
   indexReadServiceFactor: 0.25,
   /** ...and the write service time by this (every write also updates the index). */
   indexWriteServiceFactor: 1.15,
+  /** ...and the storage by this (the index is stored alongside the table). */
+  indexStorageFactor: 1.3,
 } as const;

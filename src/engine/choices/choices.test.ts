@@ -154,9 +154,19 @@ describe("upgradeDatabase", () => {
 });
 
 describe("addDatabaseIndex", () => {
-  it("makes reads 4 times faster and writes 15% slower", () => {
+  it("makes reads 4 times faster, writes 15% slower and storage 30% bigger", () => {
     const [operation] = addDatabaseIndex.operations(sim());
-    expect(operation).toEqual({ op: "setConfig", node: "db", patch: { serviceTimeMs: { read: 2, write: 15 * 1.15 } } });
+    expect(operation).toEqual({
+      op: "setConfig",
+      node: "db",
+      patch: { serviceTimeMs: { read: 2, write: 15 * 1.15 }, storageGb: 100 * 1.3 },
+    });
+  });
+
+  it("raises the monthly cost, because the index takes storage", () => {
+    const state = sim();
+    const cost = (s: SimState) => step(s).metrics.monthlyCostUsd;
+    expect(cost(choose(state, "addDatabaseIndex"))).toBeGreaterThan(cost(state));
   });
 
   it("is available once", () => {

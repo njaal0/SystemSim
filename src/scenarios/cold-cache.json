@@ -1,0 +1,55 @@
+{
+  "formatVersion": 1,
+  "id": "cold-cache",
+  "title": "Cold cache",
+  "summary": "Your online shop runs at a steady high load. The database is already indexed, and the cache answers most product pages, so the database copes. Then the cache fails.",
+  "app": {
+    "name": "Online shop",
+    "requestClasses": { "read": "Browse products", "write": "Place order" }
+  },
+  "timeline": { "durationTicks": 300 },
+  "architecture": {
+    "nodes": [
+      { "id": "lb", "type": "loadBalancer", "config": { "latencyMs": 1 } },
+      {
+        "id": "app",
+        "type": "appServer",
+        "config": { "servers": 6, "serviceTimeMs": { "read": 3, "write": 5 }, "timeoutMs": 10000 }
+      },
+      {
+        "id": "cache",
+        "type": "cache",
+        "config": { "hitRate": 0.9, "warmupSeconds": 90, "latencyMs": 1, "maxRps": 50000, "startWarm": true }
+      },
+      {
+        "id": "db",
+        "type": "database",
+        "config": { "cores": 2, "serviceTimeMs": { "read": 2, "write": 11.5 }, "timeoutMs": 2000, "storageGb": 130 }
+      }
+    ],
+    "edges": [
+      { "from": "lb", "to": "app" },
+      { "from": "app", "to": "cache" },
+      { "from": "cache", "to": "db", "retries": 1 }
+    ],
+    "entry": "lb"
+  },
+  "load": {
+    "users": { "pattern": "steady", "users": 20000 },
+    "requestsPerUserPerSecond": 0.05,
+    "readRatio": 0.9
+  },
+  "incidents": [
+    {
+      "atTick": 60,
+      "label": "The cache server crashes",
+      "operations": [{ "op": "setHealth", "node": "cache", "health": "down" }]
+    },
+    {
+      "atTick": 120,
+      "label": "The cache server is back, but empty",
+      "operations": [{ "op": "setHealth", "node": "cache", "health": "up" }]
+    }
+  ],
+  "availableChoices": ["upgradeDatabase", "addAppServer"]
+}

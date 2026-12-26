@@ -1,0 +1,38 @@
+{
+  "formatVersion": 1,
+  "id": "growing-pains",
+  "title": "Growing pains",
+  "summary": "Your online shop grows from 1,000 to 20,000 active users over six months. The servers that were fine at launch will not stay fine.",
+  "app": {
+    "name": "Online shop",
+    "requestClasses": { "read": "Browse products", "write": "Place order" }
+  },
+  "timeline": { "durationTicks": 600, "compressedTime": "about 6 months" },
+  "architecture": {
+    "nodes": [
+      { "id": "lb", "type": "loadBalancer", "config": { "latencyMs": 1 } },
+      {
+        "id": "app",
+        "type": "appServer",
+        "config": { "servers": 4, "serviceTimeMs": { "read": 3, "write": 5 }, "timeoutMs": 10000 }
+      },
+      {
+        "id": "db",
+        "type": "database",
+        "config": { "cores": 2, "serviceTimeMs": { "read": 8, "write": 10 }, "timeoutMs": 2000 }
+      }
+    ],
+    "edges": [
+      { "from": "lb", "to": "app" },
+      { "from": "app", "to": "db" }
+    ],
+    "entry": "lb"
+  },
+  "load": {
+    "users": { "pattern": "growth", "from": 1000, "to": 20000 },
+    "requestsPerUserPerSecond": 0.05,
+    "readRatio": 0.9
+  },
+  "incidents": [],
+  "availableChoices": ["addAppServer", "addDatabaseIndex", "addCache", "upgradeDatabase"]
+}
