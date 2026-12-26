@@ -2,6 +2,8 @@
 //
 // Modelled as one M/M/c queue with `cores` servers and separate service times
 // for reads and writes (see mixedQueue.ts). It is a leaf: it forwards nothing.
+// Reads and writes share the queue's wait but each reports its own latency:
+// the wait plus its own service time.
 //
 // Adding an index or moving to a bigger server is done later by choices that
 // patch this config (task 7): an index lowers `serviceTimeMs.read` and raises
@@ -63,7 +65,7 @@ export const database: ComponentType<DatabaseConfig, DatabaseState> = {
       failed: queue.failed,
       // A leaf: nothing goes further.
       forwarded: ZERO_RATES,
-      latency: { p50Ms: queue.p50Ms, p99Ms: queue.p99Ms },
+      latency: queue.latency,
       utilisation: queue.utilisation,
       backlog: queue.backlog,
     };

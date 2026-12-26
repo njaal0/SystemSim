@@ -25,7 +25,9 @@ describe("cache", () => {
     expect(result.served.write).toBeCloseTo(100, 3);
     expect(result.forwarded.read).toBeCloseTo(900 * (1 - 0.81), 3);
     expect(result.forwarded.write).toBeCloseTo(100, 3);
-    expect(result.latency.p50Ms).toBeCloseTo(1, 2);
+    expect(result.latency.read.p50Ms).toBeCloseTo(1, 2);
+    // Reads and writes do the same work in the cache.
+    expect(result.latency.write).toEqual(result.latency.read);
   });
 
   it("forwards no reads at a full hit rate with no writes", () => {
@@ -55,7 +57,7 @@ describe("cache", () => {
     expect(result.served).toEqual(arrivals);
     expect(result.forwarded).toEqual(arrivals);
     expect(result.failed).toEqual({ read: 0, write: 0 });
-    expect(result.latency).toEqual({ p50Ms: 0, p99Ms: 0 });
+    expect(result.latency).toEqual({ read: { p50Ms: 0, p99Ms: 0 }, write: { p50Ms: 0, p99Ms: 0 } });
     expect(result.utilisation).toBe(0);
     expect(result.state.warmth).toBe(0);
   });
@@ -102,8 +104,10 @@ describe("cache", () => {
           ...Object.values(result.served),
           ...Object.values(result.failed),
           ...Object.values(result.forwarded),
-          result.latency.p50Ms,
-          result.latency.p99Ms,
+          result.latency.read.p50Ms,
+          result.latency.read.p99Ms,
+          result.latency.write.p50Ms,
+          result.latency.write.p99Ms,
           result.utilisation,
           result.backlog,
           result.state.backlog,
@@ -191,7 +195,7 @@ describe("cache", () => {
     const healthy = step({ read: 1000, write: 0 }, UP, small);
     const degraded = step({ read: 1000, write: 0 }, { status: "degraded", factor: 0.5 }, small);
     expect(degraded.utilisation).toBeCloseTo(2 * healthy.utilisation, 9);
-    expect(degraded.latency.p50Ms).toBeGreaterThan(healthy.latency.p50Ms);
+    expect(degraded.latency.read.p50Ms).toBeGreaterThan(healthy.latency.read.p50Ms);
     expect(degraded.state.warmth).toBe(1);
   });
 
@@ -225,6 +229,6 @@ describe("cache timeout vs fixed latency", () => {
       tickSeconds: 1,
     });
     expect(result.failed.read).toBeLessThan(0.1);
-    expect(result.latency.p99Ms).toBeLessThanOrEqual(1);
+    expect(result.latency.read.p99Ms).toBeLessThanOrEqual(1);
   });
 });

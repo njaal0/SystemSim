@@ -83,7 +83,35 @@ describe("database", () => {
     const healthy = step({ read: 100, write: 20 });
     const degraded = step({ read: 100, write: 20 }, { status: "degraded", factor: 0.25 });
     expect(degraded.utilisation).toBeCloseTo(4 * healthy.utilisation, 9);
-    expect(degraded.latency.p50Ms).toBeGreaterThan(healthy.latency.p50Ms);
+    expect(degraded.latency.read.p50Ms).toBeGreaterThan(healthy.latency.read.p50Ms);
+    expect(degraded.latency.write.p50Ms).toBeGreaterThan(healthy.latency.write.p50Ms);
+  });
+
+  it("reports latency per class, not a blend: reads ≈ 5 ms, writes ≈ 20 ms at low load", () => {
+    // 2 cores at 2 rps: under 1% of queries wait at all, so each class sees
+    // its own service time, read-heavy or write-heavy.
+    for (const arrivals of [{ read: 1.8, write: 0.2 }, { read: 0.2, write: 1.8 }]) {
+      const result = step(arrivals);
+      expect(result.latency.read.p50Ms).toBeCloseTo(5, 1);
+      expect(result.latency.read.p99Ms).toBeCloseTo(5, 0);
+      expect(result.latency.write.p50Ms).toBeCloseTo(20, 1);
+      expect(result.latency.write.p99Ms).toBeCloseTo(20, 0);
+    }
+  });
+
+  it("gives both classes the same wait and caps each at the timeout", () => {
+    // Overloaded: a long shared wait. Writes are 15 ms slower than reads,
+    // except where the timeout (1000 ms) caps them.
+    let state = database.initialState(config);
+    for (let tick = 0; tick < 5; tick++) {
+      const result = database.step({ config, state, health: UP, arrivals: { read: 300, write: 100 }, tickSeconds: 1 });
+      for (const p of ["p50Ms", "p99Ms"] as const) {
+        expect(result.latency.read[p]).toBeLessThanOrEqual(1000);
+        expect(result.latency.write[p]).toBeLessThanOrEqual(1000);
+        expect(result.latency.write[p]).toBeCloseTo(Math.min(1000, result.latency.read[p] + 15), 6);
+      }
+      state = result.state;
+    }
   });
 
   it("validates its config", () => {

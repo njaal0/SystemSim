@@ -82,9 +82,10 @@ interface ComponentType<Config, State> {
     state: State;
     served: Rates;
     failed: Rates;
-    forwarded: Array<{ to: 'downstream'; rates: Rates }>;  // routed along the node's edges
-    latency: { p50Ms: number; p99Ms: number; byClass?: ... };
-    utilisation: number;
+    forwarded: Rates;                               // part of served sent on; the core splits it equally over the node's edges
+    latency: Record<RequestClass, { p50Ms: number; p99Ms: number }>;  // own latency per class: shared queue wait + that class's service time, ≤ timeout
+    utilisation: number;                            // not capped
+    backlog: number;                                // requests queued at the end of the tick
   };
   monthlyCostUsd(config: Config): number;           // illustrative
 }
@@ -153,26 +154,88 @@ type Action = { type: 'choose'; choiceId: string }          // must be in the sc
 // Each action is checked against ActionSchema (zod). A malformed or unknown
 // action becomes a 'rejected' event ("Unknown action: ..."), never a throw.
 
-interface TickMetrics {
+interface TickMetrics {                             // src/engine/simulation/metrics.ts; all rates in rps
   tick: number;
-  throughputRps: number;
-  errorRate: number;
-  latency: { p50Ms: number; p99Ms: number };        // end-to-end (ADR 0002, item 9)
-  nodes: Record<string, { utilisation: number; arrivalsRps: number; backlog: number; p99Ms: number }>;
-  monthlyCostUsd: number;
+  offeredRps: { total: number; read: number; write: number };  // user traffic after the multiplier
+  completedRps: number;                             // Σ over nodes of served − forwarded
+  failedRps: number;                                // user-facing: failures no one will retry
+  retryRps: number;                                 // retries that reached their target this tick
+  pendingRetryRps: number;                          // failed this tick, retried next tick (not yet failed for good)
+  errorRate: number;                                // failed / (completed + failed); 0 when nothing finished
+  latency: { p50Ms: number; p99Ms: number };        // end-to-end, successful requests only (ADR 0004); 0 when nothing completed
+  paths: Array<{
+    nodes: string[];                                // entry → node where the requests complete
+    class: RequestClass;
+    attempt: number;                                // 0 first try; k ≥ 1 succeeded on retry k (+ k ticks of latency)
+    shareOfCompleted: number;                       // shares sum to 1 when something completed
+    p50Ms: number;                                  // Σ of the nodes' p50s for the class, + retry delay
+    p99Ms: number;                                  // Σ of the nodes' p99s for the class, + retry delay
+  }>;
+  monthlyCostUsd: number;                           // illustrative: Σ of each node's monthlyCostUsd(config)
+  nodes: Record<string, {
+    arrivalsRps: number;
+    servedRps: number;
+    failedRps: number;                              // retried or not
+    forwardedRps: number;
+    utilisation: number;                            // not capped
+    backlog: number;
+    p50Ms: number;                                  // own latency for display: class latencies weighted by served
+    p99Ms: number;
+    health: { status: 'up' | 'degraded' | 'down'; factor: number };
+  }>;
   events: Array<{ kind: 'incident' | 'choice' | 'note' | 'rejected'; text: string }>;
   // A bad action (unknown or unavailable choice, ...) never throws: it becomes a 'rejected' event.
 }
 
-// Message API (the only thing the UI uses)
-type Command =
-  | { type: 'load'; scenario: unknown }
-  | { type: 'step'; ticks: number; actions?: Action[] }
-  | { type: 'reset' };
+// Message API (src/engine/api.ts, ADR 0003): the only thing the UI uses
+handle(engine: EngineState | null, command: unknown): { engine: EngineState | null; events: EngineEvent[] }
+// Pure and never throws, so it can run in a Web Worker. `engine` is null until a
+// scenario loads; the caller keeps the returned engine and passes it back with the
+// next command. Returned objects may share structure with the input and earlier
+// results: treat them as immutable (structured cloning in a worker makes this moot).
+
+interface EngineState {                             // plain JSON: can be saved, revived, posted
+  scenario: Scenario;
+  initial: SimState;                                // the state right after loading, for reset
+  current: SimState;
+}
+// The engine state is mostly trusted. Before step and reset, handle checks only that
+// scenario is present and that current/initial tick and durationTicks are safe
+// non-negative integers ("corrupt engine state: ..." error otherwise).
+
+type Command =                                      // untrusted: checked with zod (strict objects)
+  | { type: 'load'; scenario: unknown }             // validated by loadScenario
+  | { type: 'step'; ticks: number;                  // integer, 1..MAX_TICKS_PER_STEP (600)
+      actions?: Action[] }                          // at most MAX_ACTIONS_PER_STEP (32)
+  | { type: 'reset' };                              // back to `initial`
+// The actions apply on the first tick of the step only. So a choice can only be
+// applied by advancing at least one tick: making a decision always moves time on.
+// The run is finished when tick >= durationTicks; the step that gets there stops
+// early. Stepping a finished run is an error; reset to run it again.
+
 type EngineEvent =
-  | { type: 'loaded'; state: SimState }
-  | { type: 'ticked'; state: SimState; metrics: TickMetrics[] }
+  | { type: 'loaded'; scenario: ScenarioSummary; state: SimState; choices: ChoiceInfo[] }  // after load and after reset
+  | { type: 'ticked'; state: SimState; metrics: TickMetrics[]; choices: ChoiceInfo[] }     // one TickMetrics per tick run
+  | { type: 'finished' }                            // follows the ticked event of the step that reached the end
   | { type: 'error'; message: string; path?: string };
+
+interface ScenarioSummary {
+  id: string; title: string; summary: string;
+  app: ScenarioApp;                                 // app name and domain names of read and write requests
+  durationTicks: number;                            // from the simulation state, like finishing
+  compressedTime?: string;                          // e.g. "about 6 months"; left out when absent
+}
+interface ChoiceInfo { id: string; label: string; description: string; available: boolean }
+// In scenario order, read from the simulation state's availableChoices (the same
+// list step uses to accept a choice).
+
+// Two levels of rejection:
+// 1. A malformed command (bad shape, ticks out of range, too many or malformed
+//    actions, no scenario loaded, finished run, corrupt state) is rejected as a
+//    whole: error events only, no ticks run, the engine comes back unchanged.
+// 2. A well-formed action that cannot be applied (e.g. a choice that is not
+//    available now) does not stop the step: it comes back as a 'rejected'
+//    TickEvent in ticked.metrics[0].events. The UI must look there.
 ```
 
 ## Open points for your review

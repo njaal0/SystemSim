@@ -26,10 +26,28 @@
 // Known simplification: within a tick the mix is treated as one blend. FIFO
 // order is not modelled, so an old backlog and new arrivals are served (and
 // fail) in proportion, not oldest first.
+//
+// Latency per class. Both classes wait in the SAME queue, so they share one
+// wait; only their own service time differs. The queue runs at the blended
+// service time S (that is what sets how long the queue is), and queueTick
+// reports latency = wait + S. So, for each percentile:
+//
+//   wait       = max(0, queue latency − S)
+//   latency.c  = min(T, wait + S_c)          T = the timeout
+//
+// A database with reads of 5 ms and writes of 20 ms at low load (no wait)
+// reports 5 ms for reads and 20 ms for writes, not one blend of the two.
+// The cap at T is applied per class: a write slower than the blend could
+// otherwise come out above the timeout. (queueTick caps at T as well, so
+// once its latency hits T the wait above is T − S, a lower bound.)
+//
+// Like queueTick, this adds a wait percentile to a MEAN service time. Below
+// the cap, the served-weighted mean of the two class latencies is therefore
+// exactly the queue's own latency, wait + S.
 
-import { queueTick } from "../queueing.ts";
+import { MAX_TIMEOUT_MS, queueTick } from "../queueing.ts";
 import { clampUnit, cleanRates, positiveOrZero, splitRate, totalRate } from "./rates.ts";
-import type { Rates } from "./types.ts";
+import type { ClassLatency, Percentiles, Rates } from "./types.ts";
 
 /** State of a queue. Plain JSON data. */
 export interface QueueState {
@@ -82,10 +100,10 @@ export interface MixedQueueResult {
   readonly failed: Rates;
   /** Read share of the work this tick (backlog and arrivals combined). */
   readonly readShare: number;
-  /** Median latency of served requests (wait + service), in ms. */
-  readonly p50Ms: number;
-  /** 99th percentile latency of served requests, in ms. */
-  readonly p99Ms: number;
+  /** The shared queue wait of served requests, in ms (0 when nothing can be served). */
+  readonly wait: Percentiles;
+  /** Latency of served requests per class, wait + that class's service time, in ms. */
+  readonly latency: ClassLatency;
   /** Uncapped utilisation. */
   readonly utilisation: number;
   readonly backlog: number;
@@ -97,22 +115,35 @@ export function mixedQueueTick(input: MixedQueueInput): MixedQueueResult {
   const state = cleanQueueState(input.state);
   const readShare = combinedReadShare(state, arrivals, input.tickSeconds);
 
+  const blendedServiceMs = readShare * input.serviceTimeMs.read + (1 - readShare) * input.serviceTimeMs.write;
   const result = queueTick({
     servers: input.servers,
-    serviceTimeMs: readShare * input.serviceTimeMs.read + (1 - readShare) * input.serviceTimeMs.write,
+    serviceTimeMs: blendedServiceMs,
     arrivalRps: totalRate(arrivals),
     backlog: state.backlog,
     tickSeconds: input.tickSeconds,
     timeoutMs: input.timeoutMs,
   });
 
+  // No capacity: nothing is served, so there is no wait and no latency.
+  const canServe = result.capacityRps > 0;
+  const waitOf = (queueLatencyMs: number): number => (canServe ? Math.max(0, queueLatencyMs - blendedServiceMs) : 0);
+  const wait: Percentiles = { p50Ms: waitOf(result.p50LatencyMs), p99Ms: waitOf(result.p99LatencyMs) };
+
+  // The same cap queueTick uses (no or a bad timeout means MAX_TIMEOUT_MS).
+  const timeoutMs = input.timeoutMs >= 0 ? Math.min(MAX_TIMEOUT_MS, input.timeoutMs) : MAX_TIMEOUT_MS;
+  const classLatency = (serviceMs: number): Percentiles =>
+    canServe
+      ? { p50Ms: Math.min(timeoutMs, wait.p50Ms + serviceMs), p99Ms: Math.min(timeoutMs, wait.p99Ms + serviceMs) }
+      : { p50Ms: 0, p99Ms: 0 };
+
   return {
     state: { backlog: result.backlog, backlogReadShare: readShare },
     served: splitRate(result.servedRps, readShare),
     failed: splitRate(result.failedRps, readShare),
     readShare,
-    p50Ms: result.p50LatencyMs,
-    p99Ms: result.p99LatencyMs,
+    wait,
+    latency: { read: classLatency(input.serviceTimeMs.read), write: classLatency(input.serviceTimeMs.write) },
     utilisation: result.utilisation,
     backlog: result.backlog,
   };

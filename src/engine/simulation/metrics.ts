@@ -1,9 +1,6 @@
 // What one tick reports. All rates are in requests per second.
 //
-// Kept minimal for now: end-to-end latency, error rate and cost come later
-// (task 8).
-
-import type { ComponentHealth } from "../components/types.ts";
+import type { ComponentHealth, RequestClass } from "../components/types.ts";
 
 /** One node in one tick. */
 export interface NodeMetrics {
@@ -19,7 +16,12 @@ export interface NodeMetrics {
   readonly utilisation: number;
   /** Requests queued at the end of the tick. */
   readonly backlog: number;
-  /** The node's own latency for successful requests, in ms. */
+  /**
+   * The node's own latency for successful requests, in ms, for display: the
+   * read and write latencies averaged, weighted by what each class served
+   * (step.ts, `displayLatency`). End-to-end latency uses the per-class
+   * numbers instead.
+   */
   readonly p50Ms: number;
   readonly p99Ms: number;
   readonly health: ComponentHealth;
@@ -41,6 +43,29 @@ export interface TickEvent {
   readonly text: string;
 }
 
+/**
+ * One path through the graph in one tick (paths.ts, ADR 0004).
+ *
+ * Retried requests get their own entries (attempt ≥ 1), so the debrief can
+ * say "read: lb → app → db (retried)". Their latency includes one tick
+ * (tickSeconds × 1000 ms) per retry, the wait before each retry is sent. It
+ * does NOT include the time the failed attempts themselves took, so it
+ * still understates what a retried request sees.
+ */
+export interface PathMetrics {
+  /** Node ids from the entry to the node where the requests complete. */
+  readonly nodes: readonly string[];
+  readonly class: RequestClass;
+  /** 0 for first attempts; k ≥ 1 for requests that succeeded on their k-th retry. */
+  readonly attempt: number;
+  /** This path's share of completedRps, in [0, 1]. 0 when nothing completed. */
+  readonly shareOfCompleted: number;
+  /** Σ of the nodes' own p50s for this class along the path, plus attempt × tickSeconds × 1000, in ms. */
+  readonly p50Ms: number;
+  /** Σ of the nodes' own p99s for this class (deliberately conservative), plus the same retry delay, in ms. */
+  readonly p99Ms: number;
+}
+
 export interface TickMetrics {
   /** The tick these metrics describe. */
   readonly tick: number;
@@ -55,6 +80,38 @@ export interface TickMetrics {
   readonly failedRps: number;
   /** Retries that reached their target this tick. */
   readonly retryRps: number;
+  /**
+   * Requests that failed this tick and will be retried next tick. They are
+   * neither completed nor user-facing failures yet, so during an outage on
+   * an edge with retries, completed and failed can both be 0 while this is
+   * high. Compare completedRps with offeredRps, and look at this.
+   */
+  readonly pendingRetryRps: number;
+  /**
+   * User-facing failures as a share of everything that finished this tick:
+   * failedRps / (completedRps + failedRps). 0 when nothing finished, which
+   * includes ticks where every failure is waiting to be retried
+   * (pendingRetryRps), so 0 does not by itself mean "healthy".
+   */
+  readonly errorRate: number;
+  /**
+   * End-to-end latency of SUCCESSFUL requests, in ms: the paths' latencies
+   * combined into one distribution (percentiles.ts, ADR 0004). 0 when
+   * nothing completed (read it with errorRate, pendingRetryRps and
+   * completedRps vs offeredRps).
+   */
+  readonly latency: { readonly p50Ms: number; readonly p99Ms: number };
+  /**
+   * The paths requests took, with their share of completedRps. Reads first,
+   * then writes; see paths.ts for which paths are listed and in what order.
+   */
+  readonly paths: readonly PathMetrics[];
+  /**
+   * ILLUSTRATIVE monthly cost of the architecture in US dollars: the sum of
+   * every node's monthlyCostUsd(config) from its component type. For
+   * comparing choices only, not real prices.
+   */
+  readonly monthlyCostUsd: number;
   /** Per node, by node id. */
   readonly nodes: Readonly<Record<string, NodeMetrics>>;
   /** What happened this tick, in order: incidents first, then actions. */

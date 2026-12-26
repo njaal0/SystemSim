@@ -24,8 +24,10 @@ describe("loadBalancer", () => {
     expect(result.served.write).toBeCloseTo(100, 6);
     expect(result.forwarded).toEqual(result.served);
     expect(result.failed.read + result.failed.write).toBeCloseTo(0, 9);
-    expect(result.latency.p50Ms).toBeCloseTo(1, 3);
-    expect(result.latency.p99Ms).toBeCloseTo(1, 3);
+    for (const c of ["read", "write"] as const) {
+      expect(result.latency[c].p50Ms).toBeCloseTo(1, 3);
+      expect(result.latency[c].p99Ms).toBeCloseTo(1, 3);
+    }
   });
 
   it("keeps the read/write split", () => {
@@ -52,9 +54,9 @@ describe("loadBalancer", () => {
         arrivals: { read: 3000, write: 0 },
         tickSeconds: 1,
       });
-      expect(result.latency.p50Ms).toBeLessThanOrEqual(100);
-      expect(result.latency.p99Ms).toBeLessThanOrEqual(100);
-      expect(result.latency.p50Ms).toBeGreaterThanOrEqual(50);
+      expect(result.latency.read.p50Ms).toBeLessThanOrEqual(100);
+      expect(result.latency.read.p99Ms).toBeLessThanOrEqual(100);
+      expect(result.latency.read.p50Ms).toBeGreaterThanOrEqual(50);
       state = result.state;
     }
   });
@@ -72,7 +74,7 @@ describe("loadBalancer", () => {
     const healthy = step({ read: 600, write: 0 }, UP, small);
     const degraded = step({ read: 600, write: 0 }, { status: "degraded", factor: 0.5 }, small);
     expect(degraded.utilisation).toBeCloseTo(2 * healthy.utilisation, 9);
-    expect(degraded.latency.p50Ms).toBeGreaterThan(healthy.latency.p50Ms);
+    expect(degraded.latency.read.p50Ms).toBeGreaterThan(healthy.latency.read.p50Ms);
   });
 
   it("validates its config", () => {

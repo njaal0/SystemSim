@@ -36,8 +36,10 @@ function numbersOf(result: ComponentStepResult<unknown>): Array<[string, number]
     ["failed.write", result.failed.write],
     ["forwarded.read", result.forwarded.read],
     ["forwarded.write", result.forwarded.write],
-    ["latency.p50Ms", result.latency.p50Ms],
-    ["latency.p99Ms", result.latency.p99Ms],
+    ["latency.read.p50Ms", result.latency.read.p50Ms],
+    ["latency.read.p99Ms", result.latency.read.p99Ms],
+    ["latency.write.p50Ms", result.latency.write.p50Ms],
+    ["latency.write.p99Ms", result.latency.write.p99Ms],
     ["utilisation", result.utilisation],
     ["backlog", result.backlog],
   ];
@@ -174,6 +176,21 @@ describe.each(componentTypeNames())("component contract: %s", (name) => {
   it("gives finite, non-negative outputs with or without a backlog", () => {
     for (const { health, arrivals, state } of cases) {
       expectFiniteAndNonNegative(step(arrivals, health, state));
+    }
+  });
+
+  it("keeps each class's latency within the timeout, with p50 ≤ p99", () => {
+    // Every first-version type has a timeoutMs in its config.
+    const timeoutMs = (config as { timeoutMs?: unknown }).timeoutMs;
+    expect(typeof timeoutMs).toBe("number");
+    for (const { health, arrivals, state, label } of cases) {
+      const result = step(arrivals, health, state);
+      for (const c of CLASSES) {
+        const { p50Ms, p99Ms } = result.latency[c];
+        const where = `${health.status}, ${label}, ${c}`;
+        expect(p99Ms, where).toBeLessThanOrEqual(timeoutMs as number);
+        expect(p50Ms, where).toBeLessThanOrEqual(p99Ms);
+      }
     }
   });
 

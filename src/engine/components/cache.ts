@@ -144,7 +144,7 @@ function bypassed(state: CacheState, arrivals: Rates, tickSeconds: number): Comp
     served: passedOn,
     failed: ZERO_RATES,
     forwarded: passedOn,
-    latency: { p50Ms: 0, p99Ms: 0 },
+    latency: { read: { p50Ms: 0, p99Ms: 0 }, write: { p50Ms: 0, p99Ms: 0 } },
     utilisation: 0,
     backlog: 0,
   };

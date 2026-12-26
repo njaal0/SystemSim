@@ -20,6 +20,18 @@ export type RequestClass = "read" | "write";
 /** A rate per request class, in requests per second. */
 export type Rates = Readonly<Record<RequestClass, number>>;
 
+/** A median and a 99th percentile latency, in ms. */
+export interface Percentiles {
+  readonly p50Ms: number;
+  readonly p99Ms: number;
+}
+
+/**
+ * Latency per request class. Reads and writes share a node's queue, so they
+ * wait the same, but their own service times differ (see mixedQueue.ts).
+ */
+export type ClassLatency = Readonly<Record<RequestClass, Percentiles>>;
+
 /**
  * Health of a node this tick, as set by incidents (see `setHealth` in the
  * scenario operations).
@@ -76,11 +88,12 @@ export interface ComponentStepResult<State> {
    */
   readonly forwarded: Rates;
   /**
-   * This component's OWN latency for successful requests, in ms, not
-   * including any downstream component. End-to-end latency is built from
-   * these per path (ADR 0002 item 9).
+   * This component's OWN latency for successful requests, per class, in ms,
+   * not including any downstream component. Each class's latency is at most
+   * the component's timeout. End-to-end latency is built from these per path
+   * and class (ADR 0004).
    */
-  readonly latency: { readonly p50Ms: number; readonly p99Ms: number };
+  readonly latency: ClassLatency;
   /** Arrivals divided by capacity. NOT capped, so it can exceed 1. */
   readonly utilisation: number;
   /** Requests queued at the end of the tick. */

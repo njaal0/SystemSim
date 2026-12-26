@@ -111,7 +111,7 @@ describe("lint boundaries", () => {
     it("allows importing its own entry point and zod (control case)", async () => {
       const reported = await lint(
         file,
-        `import { z } from "zod";\nimport { ENGINE_VERSION } from "./index.ts";\nexport const both = [z, ENGINE_VERSION];\n`,
+        `import { z } from "zod";\nimport { handle } from "./index.ts";\nexport const both = [z, handle];\n`,
       );
       expect(reported).toEqual([]);
     });
@@ -145,7 +145,7 @@ describe("lint boundaries", () => {
       async (specifier) => {
         const reported = await lint(
           file,
-          `import { ENGINE_VERSION } from "${specifier}";\nexport const version = ENGINE_VERSION;\nexport const lazy = import("${specifier}");\n`,
+          `import { handle } from "${specifier}";\nexport const run = handle;\nexport const lazy = import("${specifier}");\n`,
         );
         expect(reported).toEqual([]);
       },
@@ -200,7 +200,7 @@ describe("lint boundaries", () => {
     });
 
     it("allows importing the engine entry point (control case)", async () => {
-      const reported = await lint(file, `import { ENGINE_VERSION } from "../engine";\nexport const version = ENGINE_VERSION;\n`);
+      const reported = await lint(file, `import { handle } from "../engine";\nexport const run = handle;\n`);
       expect(reported).toEqual([]);
     });
   });

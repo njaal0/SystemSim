@@ -18,7 +18,10 @@ describe("appServer", () => {
     expect(result.served.read).toBeCloseTo(60, 3);
     expect(result.served.write).toBeCloseTo(20, 3);
     expect(result.forwarded).toEqual(result.served);
-    expect(result.latency.p50Ms).toBeGreaterThanOrEqual(25);
+    // Each class: the shared wait plus its own service time.
+    expect(result.latency.read.p50Ms).toBeGreaterThanOrEqual(20);
+    expect(result.latency.write.p50Ms).toBeGreaterThanOrEqual(40);
+    expect(result.latency.write.p50Ms - result.latency.read.p50Ms).toBeCloseTo(20, 9);
   });
 
   it("uses the arrival-weighted mean service time", () => {
@@ -46,7 +49,9 @@ describe("appServer", () => {
     const healthy = step({ read: 60, write: 20 });
     const degraded = step({ read: 60, write: 20 }, { status: "degraded", factor: 0.5 });
     expect(degraded.utilisation).toBeCloseTo(2 * healthy.utilisation, 9);
-    expect(degraded.latency.p50Ms).toBeGreaterThanOrEqual(2 * healthy.latency.p50Ms);
+    for (const c of ["read", "write"] as const) {
+      expect(degraded.latency[c].p50Ms).toBeGreaterThanOrEqual(2 * healthy.latency[c].p50Ms);
+    }
   });
 
   it("treats a degraded factor of 0 as down", () => {
