@@ -109,9 +109,9 @@ Build order:
 
 1. **Engine and tests, no UI:** done. Tasks are in `docs/design/step-1-engine-tasks.md`. Scenario and graph sizes are capped in `src/engine/scenario/limits.ts`, so no input can run the engine out of memory or into a hang.
 2. **Diagram and graphs:** done. Tasks are in `docs/design/step-2-ui-tasks.md`.
-3. Growing pains in the UI.
+3. Growing pains in the UI: in progress. Tasks are in `docs/design/step-3-ui-tasks.md`.
 4. Cold cache in the UI.
-5. Debriefs, the assumptions page, README, deployment, and share metadata (title, description, preview image).
+5. A visual design pass to modernise the UI, then debriefs, the assumptions page, README with screenshots, deployment, and share metadata (title, description, preview image). The design pass comes first so the screenshots and the public site show the finished look.
 6. Side-by-side comparison.
 7. More scenarios: ticket release (sudden spike), retry storm, premature microservices.
 
