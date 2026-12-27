@@ -4,9 +4,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { App } from "./App.tsx";
 import { LATENCY_TARGET_MS, scenarios } from "../scenarios/index.ts";
-import { formatCount, formatHighestP99, formatMonthlyCost, formatTicksOverTarget } from "./debrief/format.ts";
+import { formatHighestP99, formatMonthlyCost, formatTicksOverTarget } from "./debrief/format.ts";
 import { rankingWordsIn } from "./debrief/rankingWords.ts";
 import { summariseRun, type RunSummary } from "./debrief/summary.ts";
+import { formatCount } from "./format.ts";
 import { TIMER_INTERVAL_MS } from "./playback/index.ts";
 import { currentStats, NO_VALUE } from "./stats/stats.ts";
 import { runScenario } from "./testRuns.ts";

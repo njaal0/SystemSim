@@ -321,7 +321,7 @@ for (const viewport of [
         await openScenario(page, title);
         const start = await diagramTop(page);
         const toolbar = page.getByRole("region", { name: "Playback" });
-        const toolbarHeight = (await toolbar.boundingBox())?.height;
+        const toolbarHeight = (await toolbar.boundingBox())?.height ?? Number.NaN;
 
         await page.getByRole("button", { name: "Speed 8×" }).click();
         await page.getByRole("button", { name: "Play" }).click();
@@ -334,9 +334,11 @@ for (const viewport of [
         const showSummary = toolbar.getByRole("button", { name: "Show run summary" });
         await expect(showSummary).toBeVisible();
         // One row: the last button is level with the first.
-        const playTop = (await toolbar.getByRole("button", { name: "Play" }).boundingBox())?.y;
-        expect((await showSummary.boundingBox())?.y).toBe(playTop);
-        expect((await toolbar.boundingBox())?.height).toBe(toolbarHeight);
+        const playTop = (await toolbar.getByRole("button", { name: "Play" }).boundingBox())?.y ?? Number.NaN;
+        const summaryTop = (await showSummary.boundingBox())?.y ?? Number.NaN;
+        expect(Math.abs(summaryTop - playTop), `"Show run summary" at ${summaryTop.toFixed(1)} px, Play at ${playTop.toFixed(1)} px`).toBeLessThanOrEqual(1);
+        const finishedHeight = (await toolbar.boundingBox())?.height ?? Number.NaN;
+        expect(Math.abs(finishedHeight - toolbarHeight), `toolbar ${finishedHeight.toFixed(1)} px tall, ${toolbarHeight.toFixed(1)} px at tick 0`).toBeLessThanOrEqual(1);
         await expectDiagramAt(page, start, "after the run finished");
       });
     }

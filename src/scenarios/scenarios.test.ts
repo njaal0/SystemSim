@@ -61,7 +61,10 @@ describe("scenario list", () => {
     }
     expect(intro.setting).toContain("Browse products");
     expect(intro.setting).toContain("Place order");
-    expect(intro.accuracy).toMatch(/illustrative/);
+    expect(intro.accuracy).toBe("Capacities and prices are illustrative, not measured on a real system.");
+    // The time scale is about time only; the accuracy line says the rest once.
+    expect(intro.timeScale).toMatch(/tick/);
+    expect(intro.timeScale).not.toMatch(/illustrative|measured|capacit|price/i);
   });
 
   it("finds a scenario by id for deep links", () => {

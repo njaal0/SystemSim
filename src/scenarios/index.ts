@@ -74,10 +74,8 @@ const INTROS: Readonly<Record<string, ScenarioIntro>> = {
     watchMore:
       "Product page views that the load balancer turns away count as errors on the error graph. " +
       "The event log says what happened and when.",
-    timeScale:
-      "One tick is one second of simulated traffic. Capacities and prices are chosen to show the behaviour, " +
-      "not measured on a real system.",
-    accuracy: "Capacities and prices are illustrative.",
+    timeScale: "One tick is one second of simulated traffic.",
+    accuracy: "Capacities and prices are illustrative, not measured on a real system.",
   },
   "growing-pains": {
     setting:
@@ -92,9 +90,8 @@ const INTROS: Readonly<Record<string, ScenarioIntro>> = {
     watchMore: "Compare how the utilisation, latency, errors and cost move after each choice.",
     timeScale:
       "Time is compressed: the 600 ticks stand for about 6 months, and each tick shows one second of traffic at " +
-      "that point in the growth. Capacities and prices are chosen to show the behaviour, not measured on a real " +
-      "system.",
-    accuracy: "Capacities and prices are illustrative.",
+      "that point in the growth.",
+    accuracy: "Capacities and prices are illustrative, not measured on a real system.",
   },
 };
 

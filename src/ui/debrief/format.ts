@@ -5,8 +5,6 @@
 import { formatCount, formatDollars } from "../format.ts";
 import type { RunSummary } from "./summary.ts";
 
-export { formatCount };
-
 /** "139 of 300 (46%)"; a share that rounds to 0% but is not 0 is "<1%". */
 export function formatTicksOverTarget(summary: RunSummary): string {
   const { ticksOverTarget, ticks, shareOverTarget } = summary;

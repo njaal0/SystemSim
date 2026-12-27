@@ -37,11 +37,14 @@
      inside, so every choice is in reach wherever the page is scrolled. It
      spans rows far taller than a window, so it never stretches one, and
      nothing in it can move the diagram.
-     The rail takes what the left column leaves, between 17rem and 22.5rem.
-     The left column keeps at least 60rem (960 px at 16 px): inside the
-     diagram panel's 1 px borders and 0.5rem padding that leaves 942 px, so
-     the diagram's 925 px never scroll sideways. At exactly 80em the rail is
-     1280 - 2 × 16 (main padding) - 12 (gap) - 960 = 276 px, just over 17rem.
+     The rail takes what the left column and the 0.75rem gap between them
+     leave, between 17rem and 22.5rem. The left column keeps at least 60rem
+     (960 px at 16 px): inside the diagram panel's 1 px borders and 0.5rem
+     padding that leaves 942 px, so the diagram's 925 px never scroll
+     sideways. At exactly 80em the rail is
+     1280 - 2 × 16 (main padding) - 12 (gap) - 960 = 276 px, just over 17rem;
+     it reaches 22.5rem (360 px) at a 1364 px window, and the left column
+     grows from there.
 
    The diagram must not move down while the visitor watches it, so from 64em
    nothing above it changes height during a run: the intro's text is fixed
@@ -451,7 +454,7 @@ body {
 /* The choices in a sticky rail beside the diagram, tiles, log and graphs. */
 @media (width >= 80em) {
   .app__main {
-    grid-template-columns: minmax(0, 1fr) clamp(17rem, 100% - 60rem, 22.5rem);
+    grid-template-columns: minmax(0, 1fr) clamp(17rem, 100% - 60rem - var(--space-3), 22.5rem);
     grid-template-areas:
       "intro intro"
       "controls controls"
@@ -498,9 +501,13 @@ body {
     pointer-events: none;
   }
 
-  /* A fixed height, whatever the number of events: the log scrolls inside. */
+  /* A fixed height, whatever the number of events: the log scrolls inside.
+     Whole rows, measured in Chromium at 16 px: the panel's border and
+     padding with the heading take about 38 px above the list and 13 px
+     below it, and each one-line entry is 30 px, so 10.75rem (172 px) shows
+     the heading and four entries without cutting one in half. */
   .app__events {
-    height: 8rem;
+    height: 10.75rem;
   }
 
   .architecture-diagram {
