@@ -1,6 +1,18 @@
 import { describe, expect, it } from "vitest";
 
-import { formatRate, formatRps } from "./format.ts";
+import { formatCount, formatDollars, formatRate, formatRps } from "./format.ts";
+
+describe("count and dollar formats", () => {
+  it("writes whole numbers with thousands separators", () => {
+    expect(formatCount(26962)).toBe("26,962");
+    expect(formatCount(3007.56)).toBe("3,008");
+  });
+
+  it("writes whole US dollars", () => {
+    expect(formatDollars(414.3)).toBe("$414");
+    expect(formatDollars(12_345)).toBe("$12,345");
+  });
+});
 
 describe("rate formats", () => {
   it.each([
