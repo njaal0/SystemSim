@@ -2,8 +2,8 @@ import { render, screen } from "@testing-library/react";
 import type uPlot from "uplot";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { handle, type TickMetrics } from "../../engine/index.ts";
-import { getScenario } from "../../scenarios/index.ts";
+import type { TickMetrics } from "../../engine/index.ts";
+import { runScenario } from "../testRuns.ts";
 import { latencyData } from "./chartData.ts";
 import { MetricsCharts } from "./MetricsCharts.tsx";
 
@@ -31,10 +31,8 @@ function createdCharts() {
   });
 }
 
-function shortHistory(): TickMetrics[] {
-  const { engine } = handle(null, { type: "load", scenario: getScenario("cold-cache")?.data });
-  const { events } = handle(engine, { type: "step", ticks: 5 });
-  return events.flatMap((event) => (event.type === "ticked" ? event.metrics : []));
+function shortHistory(): readonly TickMetrics[] {
+  return runScenario("cold-cache", 5).history;
 }
 
 const headings = ["End-to-end latency", "Error rate", "Throughput", "Monthly cost (illustrative)"];
@@ -86,6 +84,19 @@ describe("MetricsCharts", () => {
     }
     const errorRange = ranges[1]!;
     expect(errorRange(chart, 0, 100, "y")).toEqual([0, 100]);
+  });
+
+  it("writes rates in the throughput legend the same way as the diagram", () => {
+    render(<MetricsCharts history={shortHistory()} />);
+
+    const throughput = createdCharts()[2]?.opts.series ?? [];
+    const chart = {} as uPlot;
+    for (const series of throughput.slice(1)) {
+      const value = series.value as (chart: uPlot, value: number | null) => string;
+      expect(value(chart, 20_000)).toBe("20K rps");
+      expect(value(chart, 1234.5)).toBe("1,235 rps");
+      expect(value(chart, null)).toBe("–");
+    }
   });
 
   it("scales dash patterns by uPlot's pixel ratio", () => {

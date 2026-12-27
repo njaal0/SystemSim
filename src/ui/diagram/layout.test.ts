@@ -10,7 +10,7 @@ import {
   type LayoutEdgeInput,
   type PositionedNode,
 } from "./layout.ts";
-import { runScenario } from "./testRuns.ts";
+import { runScenario } from "../testRuns.ts";
 
 const ids = (...names: string[]) => names.map((id) => ({ id }));
 

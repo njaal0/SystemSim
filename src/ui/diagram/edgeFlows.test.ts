@@ -6,7 +6,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { EdgeMetrics, TickMetrics } from "../../engine";
-import { runScenario, runScenarioData, scenarioData } from "./testRuns.ts";
+import { runScenario, runScenarioData, scenarioData } from "../testRuns.ts";
 
 function edge(metrics: TickMetrics | undefined, from: string, to: string): EdgeMetrics {
   const found = metrics?.edges.find((e) => e.from === from && e.to === to);

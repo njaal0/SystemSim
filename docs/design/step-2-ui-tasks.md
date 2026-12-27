@@ -11,7 +11,7 @@ Every task ends with `npm run typecheck`, `npm run lint`, `npm test` and `npm ru
 - The diagram shows every node and edge of the current graph, updates every tick, and shows each node's health and load. In Cold cache, the cache going down at tick 60 is visible in the diagram.
 - Four graphs: end-to-end latency (p50 and p99) with a line at the 500 ms target, error rate, throughput (offered, completed, failed) and illustrative monthly cost. Incidents are marked on the time axis.
 - Incidents and notes appear in an event log as they happen.
-- The page stays usable at a phone width of 375 px: panels stack, nothing overflows sideways.
+- The page stays usable at a phone width of 375 px: panels stack and the page never scrolls sideways. The diagram may scroll inside its own panel, so its text stays readable.
 - The UI imports only `src/engine/index.ts` and `src/scenarios/`. The boundary lint passes.
 - The logic behind the views (playback, layout, graph data) has unit tests. The components have Testing Library tests in jsdom.
 

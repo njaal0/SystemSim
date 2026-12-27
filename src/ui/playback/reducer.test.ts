@@ -1,14 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import { MAX_ACTIONS_PER_STEP } from "../../engine/index.ts";
-import { getScenario } from "../../scenarios/index.ts";
+import { scenarioData } from "../testRuns.ts";
 import { initialPlaybackState, playbackReducer, type PlaybackAction, type PlaybackState } from "./reducer.ts";
-
-function scenarioData(id: string): unknown {
-  const entry = getScenario(id);
-  if (entry === undefined) throw new Error(`no scenario ${id}`);
-  return entry.data;
-}
 
 function run(actions: PlaybackAction[], from: PlaybackState = initialPlaybackState): PlaybackState {
   return actions.reduce(playbackReducer, from);

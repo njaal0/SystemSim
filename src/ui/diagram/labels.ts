@@ -1,6 +1,8 @@
 // Text shown on the architecture diagram: display names and number formats.
+// Rates use the shared formats in ../format.ts.
 
 import type { SimState } from "../../engine";
+import { formatRate } from "../format.ts";
 
 export type NodeHealth = SimState["nodes"][number]["health"];
 
@@ -45,28 +47,6 @@ export function healthLabel(health: NodeHealth): string {
 /** 0.853 → "85%", 1.3 → "130%". Not capped: above 100% means overloaded. */
 export function formatPercent(share: number): string {
   return `${Math.round(share * 100).toLocaleString("en-US")}%`;
-}
-
-const compact = new Intl.NumberFormat("en-US", { notation: "compact", maximumSignificantDigits: 3 });
-
-/**
- * A rate as a bare number, so it fits in a box or between two boxes:
- * 1234.5 → "1,235", 0.42 → "0.4", 0.01 → "<0.1", 25400 → "25.4K".
- * Negative values (only rounding can make them) show as 0; non-finite as "–".
- */
-export function formatRate(rps: number): string {
-  if (!Number.isFinite(rps)) return "–";
-  const rate = Math.max(0, rps);
-  if (rate > 0 && rate < 0.05) return "<0.1";
-  if (rate >= 10_000) return compact.format(rate);
-  const digits = rate < 10 ? 1 : 0;
-  return rate.toLocaleString("en-US", { maximumFractionDigits: digits });
-}
-
-/** "1,235 rps", "<0.1 rps", "25.4K rps", or "–" when there is no number to show. */
-export function formatRps(rps: number): string {
-  const rate = formatRate(rps);
-  return rate === "–" ? rate : `${rate} rps`;
 }
 
 /** "565 retries" for the retry part of an edge's traffic. */

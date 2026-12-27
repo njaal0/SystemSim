@@ -16,10 +16,10 @@ import { useId } from "react";
 
 import type { EdgeMetrics, SimState, TickMetrics } from "../../engine";
 import "./ArchitectureDiagram.css";
+import { SMALLEST_SHOWN_RATE, formatRps } from "../format.ts";
 import {
   formatPercent,
   formatRetries,
-  formatRps,
   hasNoCapacity,
   healthLabel,
   isOverloaded,
@@ -40,10 +40,19 @@ export interface ArchitectureDiagramProps {
 }
 
 const LINE_HEIGHT = 17;
+/** How far below an edge's first-attempts label its retries label sits, so the two clear the line between them. */
+const RETRIES_LABEL_OFFSET = 26;
 const TEXT_X = 10;
 const BAR_HEIGHT = 6;
 /** The SVG is never drawn smaller than this share of its natural size, so 13 px text stays at 11 px or more. */
 const MIN_SCALE = 0.85;
+/**
+ * Retries below this rate are not shown. The queueing maths gives a tiny
+ * positive retry rate even on a healthy edge (e.g. 2e-78 rps, the far tail of
+ * Erlang C), which is not a real event; formatRate would print it as "<0.1".
+ * From this rate on it prints a number, so a shown retry label is always real.
+ */
+const MIN_SHOWN_RETRY_RPS = SMALLEST_SHOWN_RATE;
 
 interface NodeView {
   readonly id: string;
@@ -128,7 +137,7 @@ export function ArchitectureDiagram({ state, metrics }: ArchitectureDiagramProps
 
         {layout.edges.map((edge) => {
           const flow = edgeFlows.get(edgeKey(edge));
-          const retries = flow !== undefined && flow.retryRps > 0;
+          const retries = flow !== undefined && hasVisibleRetries(flow);
           const classes = ["diagram-edge"];
           if (edge.arcs) classes.push("diagram-edge--arc");
           return (
@@ -155,7 +164,7 @@ export function ArchitectureDiagram({ state, metrics }: ArchitectureDiagramProps
                     {retries && (
                       <text
                         x={edge.labelX}
-                        y={edge.labelY + 26}
+                        y={edge.labelY + RETRIES_LABEL_OFFSET}
                         textAnchor="middle"
                         className="diagram-edge__label diagram-edge__retries"
                       >
@@ -231,6 +240,10 @@ function edgeWidth(flow: number | undefined): number {
   return Math.min(7, 1.5 + Math.log10(1 + flow));
 }
 
+function hasVisibleRetries(flow: EdgeMetrics): boolean {
+  return flow.retryRps >= MIN_SHOWN_RETRY_RPS;
+}
+
 function edgeKey(edge: { readonly from: string; readonly to: string }): string {
   return `${edge.from}->${edge.to}`;
 }
@@ -238,7 +251,7 @@ function edgeKey(edge: { readonly from: string; readonly to: string }): string {
 /** "1,000 rps" or "1,000 rps plus 565 retries", for screen readers. */
 function describeFlow(flow: EdgeMetrics): string {
   const first = formatRps(flow.firstAttemptRps);
-  return flow.retryRps > 0 ? `${first} plus ${formatRetries(flow.retryRps)}` : first;
+  return hasVisibleRetries(flow) ? `${first} plus ${formatRetries(flow.retryRps)}` : first;
 }
 
 /** One sentence per node for screen readers, e.g. "cache, Cache: down, no capacity, 950 rps arriving." */

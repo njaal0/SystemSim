@@ -1,26 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { handle, type EngineState, type TickMetrics } from "../../engine/index.ts";
-import { getScenario, LATENCY_TARGET_MS } from "../../scenarios/index.ts";
+import type { TickMetrics } from "../../engine/index.ts";
+import { LATENCY_TARGET_MS } from "../../scenarios/index.ts";
+import { runScenario } from "../testRuns.ts";
 import { costData, errorRateData, latencyData, markersFrom, throughputData } from "./chartData.ts";
 
-/** Runs Cold cache through `handle`, as the UI does, and returns its metrics history. */
-function coldCacheHistory(steps: { ticks: number; actions?: unknown[] }[]): TickMetrics[] {
-  let engine: EngineState | null = handle(null, { type: "load", scenario: getScenario("cold-cache")?.data }).engine;
-  const history: TickMetrics[] = [];
-  for (const step of steps) {
-    const result = handle(engine, { type: "step", ...step });
-    engine = result.engine;
-    for (const event of result.events) {
-      if (event.type === "error") throw new Error(event.message);
-      if (event.type === "ticked") history.push(...event.metrics);
-    }
-  }
-  return history;
-}
-
 // Past tick 60, where the cache crashes, with a choice at tick 70.
-const history = coldCacheHistory([{ ticks: 70 }, { ticks: 10, actions: [{ type: "choose", choiceId: "upgradeDatabase" }] }]);
+const { history } = runScenario("cold-cache", 80, [{ type: "choose", choiceId: "upgradeDatabase" }], 70);
 
 describe("chart data", () => {
   const all = { latencyData, errorRateData, throughputData, costData };

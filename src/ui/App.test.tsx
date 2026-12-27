@@ -1,21 +1,29 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import type uPlot from "uplot";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { App } from "./App.tsx";
 import { TIMER_INTERVAL_MS } from "./playback/index.ts";
 
 // jsdom has no canvas, so uPlot is replaced with a fake that draws nothing
-// (the same pattern as the chart tests).
+// but records each chart (the same pattern as the chart tests).
 const uPlotMock = vi.hoisted(() => {
+  interface FakeChart {
+    setData: ReturnType<typeof vi.fn>;
+    setSize: ReturnType<typeof vi.fn>;
+    destroy: ReturnType<typeof vi.fn>;
+  }
+  const instances: FakeChart[] = [];
   const constructor = Object.assign(
-    vi.fn(function (this: Record<string, unknown>) {
+    vi.fn(function (this: FakeChart) {
       this.setData = vi.fn();
       this.setSize = vi.fn();
       this.destroy = vi.fn();
+      instances.push(this);
     }),
     { pxRatio: 1 },
   );
-  return { constructor };
+  return { constructor, instances };
 });
 
 vi.mock("uplot", () => ({ default: uPlotMock.constructor }));
@@ -41,9 +49,43 @@ function ticksRun(run: number, total: number): string {
   return `${String(run)} of ${String(total)} ticks run`;
 }
 
+function diagramNode(id: string): Element {
+  const element = screen.getByRole("img", { name: "Architecture diagram" }).querySelector(`[data-node-id="${id}"]`);
+  if (element === null) throw new Error(`node ${id} not rendered`);
+  return element;
+}
+
+/** The x values (ticks) each chart was last given, at creation or by setData. */
+function chartTicks(): unknown[][] {
+  return uPlotMock.instances.map((instance, index) => {
+    const lastSet = instance.setData.mock.calls.at(-1) as [uPlot.AlignedData] | undefined;
+    const created = uPlotMock.constructor.mock.calls[index] as unknown as [uPlot.Options, uPlot.AlignedData];
+    return [...(lastSet?.[0] ?? created[1])[0]];
+  });
+}
+
+/**
+ * Runs each chart's draw hooks on a fake canvas where x values map 1:1 to
+ * pixels, and returns the x of every vertical marker line drawn.
+ */
+function markerLines(): number[][] {
+  return uPlotMock.constructor.mock.calls.map((call) => {
+    const [opts] = call as unknown as [uPlot.Options];
+    const moveTo = vi.fn();
+    const ctx = { save: vi.fn(), restore: vi.fn(), setLineDash: vi.fn(), beginPath: vi.fn(), moveTo, lineTo: vi.fn(), stroke: vi.fn() };
+    const chart = { ctx, bbox: { left: 0, top: 0, width: 1000, height: 50 }, valToPos: (value: number) => value };
+    for (const plugin of opts.plugins ?? []) {
+      const draw = plugin.hooks.draw as ((chart: uPlot) => void) | undefined;
+      draw?.(chart as unknown as uPlot);
+    }
+    return moveTo.mock.calls.map(([x]) => x as number);
+  });
+}
+
 describe("App", () => {
   beforeEach(() => {
     uPlotMock.constructor.mockClear();
+    uPlotMock.instances.length = 0;
   });
 
   it("keeps the SystemSim heading and the tagline", () => {
@@ -180,6 +222,34 @@ describe("App", () => {
     expect(log.querySelector('[aria-live="polite"]')?.textContent).toBe(
       "Tick 60, incident: The cache server crashes",
     );
+  });
+
+  it("shows the latest tick on the diagram: after the cache crash the cache is down and the database overloaded", () => {
+    render(<App />);
+    expect(diagramNode("cache").classList.contains("diagram-node--up")).toBe(true);
+
+    click("Step one tick", 61);
+
+    expect(screen.getByText(ticksRun(61, 300))).toBeDefined();
+    expect(diagramNode("cache").classList.contains("diagram-node--down")).toBe(true);
+    expect(diagramNode("db").textContent).toContain("overloaded");
+  });
+
+  it("gives the graphs one point per tick run, and marks the incident after tick 60", () => {
+    render(<App />);
+    expect(uPlotMock.instances).toHaveLength(4);
+
+    click("Step one tick", 3);
+    expect(chartTicks()).toEqual(Array.from({ length: 4 }, () => [0, 1, 2]));
+    expect(markerLines()).toEqual(Array.from({ length: 4 }, () => []));
+
+    click("Step one tick", 58);
+    const ticks = Array.from({ length: 61 }, (_, tick) => tick);
+    expect(chartTicks()).toEqual(Array.from({ length: 4 }, () => ticks));
+    // The cache crash at tick 60 is a marker line on every chart.
+    expect(markerLines()).toEqual(Array.from({ length: 4 }, () => [60]));
+    // Stepping only updates the charts; it never recreates them.
+    expect(uPlotMock.constructor).toHaveBeenCalledTimes(4);
   });
 
   it("shows the finished message at the end and disables play and step", () => {

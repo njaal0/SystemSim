@@ -9,6 +9,7 @@ import uPlot from "uplot";
 
 import type { TickMetrics } from "../../engine/index.ts";
 import { LATENCY_TARGET_MS } from "../../scenarios/index.ts";
+import { formatRps } from "../format.ts";
 import { costData, errorRateData, latencyData, markersFrom, throughputData } from "./chartData.ts";
 import { chartColours } from "./colours.ts";
 import { UPlotChart, type UPlotChartProps } from "./UPlotChart.tsx";
@@ -45,6 +46,14 @@ const percentFromZero: uPlot.Range.Function = (chart, min, max, scaleKey) => {
 /** Formats a legend value, with a dash for a gap. */
 function format(unit: string, digits = 0) {
   return (_chart: uPlot, value: number | null) => (value == null ? "–" : `${value.toFixed(digits)} ${unit}`);
+}
+
+/**
+ * Formats a rate in the legend the same way as the diagram ("20K rps"), with
+ * a dash for a gap. The axis tick labels keep uPlot's own format.
+ */
+function rateLegend(_chart: uPlot, value: number | null): string {
+  return value == null ? "–" : formatRps(value);
 }
 
 /**
@@ -97,10 +106,10 @@ function allOptions(timeLabel: string) {
       percentFromZero,
     ),
     throughput: chartOptions(timeLabel, "Requests per second", [
-      { label: "Offered", stroke: chartColours.grey, width: 1, dash: dash(3, 3), value: format("rps") },
-      { label: "Completed", stroke: chartColours.blue, width: 2, value: format("rps") },
-      { label: "Failed", stroke: chartColours.vermillion, width: 2, dash: dash(8, 3), value: format("rps") },
-      { label: "Waiting to retry", stroke: chartColours.black, width: 2, dash: dash(10, 3, 2, 3), value: format("rps") },
+      { label: "Offered", stroke: chartColours.grey, width: 1, dash: dash(3, 3), value: rateLegend },
+      { label: "Completed", stroke: chartColours.blue, width: 2, value: rateLegend },
+      { label: "Failed", stroke: chartColours.vermillion, width: 2, dash: dash(8, 3), value: rateLegend },
+      { label: "Waiting to retry", stroke: chartColours.black, width: 2, dash: dash(10, 3, 2, 3), value: rateLegend },
     ]),
     cost: chartOptions(timeLabel, "USD per month", [
       { label: "Monthly cost", stroke: chartColours.green, width: 2, value: format("USD") },

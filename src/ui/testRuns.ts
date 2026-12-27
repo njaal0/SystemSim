@@ -1,10 +1,12 @@
-// Test-only; not imported by the app.
+// Test-only: shared by the UI tests, never imported by the app.
 //
 // Real simulation states from the built-in scenarios, driven through
-// `handle` exactly as the app will drive them.
+// `handle` exactly as the app drives them. (src/scenarios/scenarioRuns.ts
+// does the same for the scenario tests; the scenarios module cannot import
+// the UI, so the two stay separate.)
 
-import { handle, type SimState, type TickMetrics } from "../../engine";
-import { getScenario } from "../../scenarios";
+import { handle, MAX_TICKS_PER_STEP, type SimState, type TickMetrics } from "../engine";
+import { getScenario } from "../scenarios";
 
 export interface RunSnapshot {
   readonly state: SimState;
@@ -14,7 +16,7 @@ export interface RunSnapshot {
   readonly history: readonly TickMetrics[];
 }
 
-/** The data of a built-in scenario, for tests that load a changed copy. */
+/** The data of a built-in scenario, for tests that load it or a changed copy. */
 export function scenarioData(id: string): unknown {
   const entry = getScenario(id);
   if (entry === undefined) throw new Error(`no scenario ${id}`);
@@ -23,14 +25,21 @@ export function scenarioData(id: string): unknown {
 
 /**
  * Loads a built-in scenario and runs `ticks` ticks (0 for just loaded).
- * `actions` are applied on the first tick, as the app applies a choice.
+ * `actions` are applied on tick `actionsAt` (default the first), as the app
+ * applies a choice on the next tick it runs.
  */
-export function runScenario(id: string, ticks = 0, actions: readonly unknown[] = []): RunSnapshot {
-  return runScenarioData(scenarioData(id), ticks, actions);
+export function runScenario(id: string, ticks = 0, actions: readonly unknown[] = [], actionsAt = 0): RunSnapshot {
+  return runScenarioData(scenarioData(id), ticks, actions, actionsAt);
 }
 
 /** Like runScenario, for any scenario data. Throws on an error or a rejected action. */
-export function runScenarioData(data: unknown, ticks = 0, actions: readonly unknown[] = []): RunSnapshot {
+export function runScenarioData(
+  data: unknown,
+  ticks = 0,
+  actions: readonly unknown[] = [],
+  actionsAt = 0,
+): RunSnapshot {
+  if (actions.length > 0 && actionsAt >= ticks) throw new Error(`actions at tick ${actionsAt} would never run`);
   const loaded = handle(null, { type: "load", scenario: data });
   const loadedEvent = loaded.events.find((event) => event.type === "loaded");
   if (loadedEvent?.type !== "loaded") throw new Error(`load failed: ${JSON.stringify(loaded.events)}`);
@@ -39,10 +48,12 @@ export function runScenarioData(data: unknown, ticks = 0, actions: readonly unkn
   let engine = loaded.engine;
   let state = loadedEvent.state;
   const history: TickMetrics[] = [];
-  // handle runs at most 600 ticks per step.
   for (let done = 0; done < ticks; ) {
-    const batch = Math.min(600, ticks - done);
-    const stepped = handle(engine, { type: "step", ticks: batch, actions: done === 0 ? actions : [] });
+    // Stop at actionsAt so the actions land on that tick; handle runs at
+    // most MAX_TICKS_PER_STEP ticks per step.
+    const until = done < actionsAt ? actionsAt : ticks;
+    const batch = Math.min(MAX_TICKS_PER_STEP, until - done);
+    const stepped = handle(engine, { type: "step", ticks: batch, actions: done === actionsAt ? actions : [] });
     const ticked = stepped.events.find((event) => event.type === "ticked");
     if (ticked?.type !== "ticked") throw new Error(`step failed: ${JSON.stringify(stepped.events)}`);
     engine = stepped.engine;

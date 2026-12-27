@@ -39,9 +39,9 @@ export function App() {
         <ScenarioPicker
           scenarios={scenarios}
           currentId={scenario?.id ?? null}
+          // The picker ignores the scenario already loaded, so this only ever loads another one.
           onPick={(entry) => {
-            // Picking the loaded scenario again does nothing: Reset restarts it.
-            if (entry.id !== scenario?.id) playback.load(entry.data);
+            playback.load(entry.data);
           }}
         />
 

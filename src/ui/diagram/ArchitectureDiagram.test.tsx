@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import type { NodeMetrics, SimState, TickMetrics } from "../../engine";
 import { ArchitectureDiagram } from "./ArchitectureDiagram.tsx";
-import { runScenario } from "./testRuns.ts";
+import { runScenario } from "../testRuns.ts";
 
 function edgeElement(container: HTMLElement, from: string, to: string): Element {
   const element = container.querySelector(`.diagram-edge[data-from="${from}"][data-to="${to}"]`);
@@ -120,6 +120,27 @@ describe("ArchitectureDiagram", () => {
     expect(cacheToDb).toContain(`+ ${Math.round(flow.retryRps).toLocaleString("en-US")} retries`);
     // No retries on lb -> app.
     expect(edgeElement(container, "lb", "app").textContent).not.toContain("retries");
+  });
+
+  it("hides the queueing maths' tiny retry tail before the outage, and shows real retries during it", () => {
+    const description = (container: HTMLElement) => container.querySelector("desc")?.textContent ?? "";
+
+    // Metrics of tick 30: the cache is up. The engine's retry rate on
+    // cache -> db is positive but negligible (around 1e-78 rps).
+    const before = coldCacheAt(31);
+    const beforeFlow = before.metrics.edges.find((e) => e.from === "cache" && e.to === "db");
+    expect(beforeFlow?.retryRps).toBeLessThan(0.05);
+    const quiet = render(<ArchitectureDiagram state={before.state} metrics={before.metrics} />);
+    expect(edgeElement(quiet.container, "cache", "db").textContent).not.toContain("retries");
+    expect(quiet.container.querySelector(".diagram-edge__retries")).toBeNull();
+    expect(description(quiet.container)).not.toContain("retries");
+    quiet.unmount();
+
+    // Metrics of tick 70: the cache crashed at tick 60.
+    const during = coldCacheAt(71);
+    const busy = render(<ArchitectureDiagram state={during.state} metrics={during.metrics} />);
+    expect(edgeElement(busy.container, "cache", "db").querySelector(".diagram-edge__retries")).not.toBeNull();
+    expect(description(busy.container)).toMatch(/cache sends to db, .* plus .* retries\./);
   });
 
   it("draws the arrowheads at a fixed size, not scaled by the stroke width", () => {
