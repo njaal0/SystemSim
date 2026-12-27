@@ -28,6 +28,21 @@ export interface NodeMetrics {
 }
 
 /**
+ * The traffic on one edge in one tick. Together with the user traffic at the
+ * entry, these add up to every node's arrivals: for each node,
+ *   arrivalsRps = Σ over incoming edges of (firstAttemptRps + retryRps)
+ *               + (at the entry) offeredRps.total
+ */
+export interface EdgeMetrics {
+  readonly from: string;
+  readonly to: string;
+  /** What `from` forwarded along this edge this tick (its equal share). */
+  readonly firstAttemptRps: number;
+  /** Retries that reached `to` over this edge this tick, scheduled after failures in the previous tick. */
+  readonly retryRps: number;
+}
+
+/**
  * Something that happened in a tick, for the UI's event log:
  *
  * - incident: an incident fired; the text is its label.
@@ -114,6 +129,8 @@ export interface TickMetrics {
   readonly monthlyCostUsd: number;
   /** Per node, by node id. */
   readonly nodes: Readonly<Record<string, NodeMetrics>>;
+  /** Per edge, in the order of the state's edges for this tick (after its changes). */
+  readonly edges: readonly EdgeMetrics[];
   /** What happened this tick, in order: incidents first, then actions. */
   readonly events: readonly TickEvent[];
 }

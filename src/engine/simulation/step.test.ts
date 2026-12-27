@@ -483,3 +483,64 @@ describe("step: scenario level", () => {
     expect(cached.completedRps).toBeCloseTo(plain.completedRps, 6);
   });
 });
+
+/**
+ * Checks that the edge metrics account for every node's arrivals: the sum of
+ * the first attempts and retries on its incoming edges, plus the user traffic
+ * at the entry.
+ */
+function expectEdgeFlowsAddUp(metrics: TickMetrics, entry: string): void {
+  const fromEdges = new Map<string, number>();
+  for (const edge of metrics.edges) {
+    fromEdges.set(edge.to, (fromEdges.get(edge.to) ?? 0) + edge.firstAttemptRps + edge.retryRps);
+  }
+  for (const [id, nodeMetrics] of Object.entries(metrics.nodes)) {
+    const expected = (fromEdges.get(id) ?? 0) + (id === entry ? metrics.offeredRps.total : 0);
+    const tolerance = 1e-9 * Math.max(1, expected);
+    expect(Math.abs(nodeMetrics.arrivalsRps - expected), `tick ${metrics.tick}, node ${id}`).toBeLessThanOrEqual(
+      tolerance,
+    );
+  }
+}
+
+describe("step: edge metrics", () => {
+  it("lists every edge in the state's order, with its first attempts and retries", () => {
+    const state = shop({ retries: 2, withCache: true });
+    const { metrics } = step(state);
+    expect(metrics.edges.map((e) => `${e.from}->${e.to}`)).toEqual(state.edges.map((e) => `${e.from}->${e.to}`));
+    expect(metrics.edges[0]?.firstAttemptRps).toBeCloseTo(600, 6);
+    expect(metrics.edges.every((e) => e.retryRps === 0)).toBe(true);
+  });
+
+  it("gives each outgoing edge an equal share of what the node forwarded", () => {
+    const base = shop({ withCache: true, dbCores: 16 });
+    const edges = [
+      { from: "lb", to: "app", retries: 0, retriesInFlight: [] },
+      { from: "lb", to: "cache", retries: 0, retriesInFlight: [] },
+      { from: "app", to: "db", retries: 0, retriesInFlight: [] },
+      { from: "cache", to: "db", retries: 0, retriesInFlight: [] },
+    ];
+    const { metrics } = step({ ...base, edges });
+    expect(metrics.edges[0]?.firstAttemptRps).toBeCloseTo(300, 6);
+    expect(metrics.edges[1]?.firstAttemptRps).toBeCloseTo(300, 6);
+    expectEdgeFlowsAddUp(metrics, base.entry);
+  });
+
+  it("reports the retries that reached the target over each edge, the tick after the failure", () => {
+    // 600 rps into a 2-core db (about 230 rps) with 2 retries: it fails, so retries arrive.
+    const { metrics } = run(shop({ retries: 2 }), 30);
+    const final = last(metrics);
+    const appToDb = final.edges.find((e) => e.from === "app" && e.to === "db");
+    expect(appToDb?.retryRps).toBeGreaterThan(0);
+    expect(appToDb?.retryRps).toBeCloseTo(final.retryRps, 9);
+    for (const tick of metrics) expectEdgeFlowsAddUp(tick, "lb");
+  });
+
+  it("adds up to every node's arrivals when a cache goes down in front of a db with retries", () => {
+    const { metrics: warm, state } = run(shop({ retries: 2, withCache: true }), 20);
+    const { metrics: outage } = run(withHealth(state, "cache", { status: "down", factor: 0 }), 30);
+    for (const tick of [...warm, ...outage]) expectEdgeFlowsAddUp(tick, "lb");
+    const cacheToDb = last(outage).edges.find((e) => e.from === "cache" && e.to === "db");
+    expect(cacheToDb?.retryRps).toBeGreaterThan(0);
+  });
+});

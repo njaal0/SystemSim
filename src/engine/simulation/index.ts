@@ -4,5 +4,5 @@
 // they need.
 
 export type { Action } from "./changes.ts";
-export type { NodeMetrics, PathMetrics, TickEvent, TickMetrics } from "./metrics.ts";
+export type { EdgeMetrics, NodeMetrics, PathMetrics, TickEvent, TickMetrics } from "./metrics.ts";
 export type { SimState } from "./state.ts";

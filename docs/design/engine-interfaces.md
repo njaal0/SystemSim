@@ -185,6 +185,14 @@ interface TickMetrics {                             // src/engine/simulation/met
     p99Ms: number;
     health: { status: 'up' | 'degraded' | 'down'; factor: number };
   }>;
+  edges: Array<{                                    // in the state's edge order for this tick (≤ MAX_EDGES, 256)
+    from: string;
+    to: string;
+    firstAttemptRps: number;                        // what `from` forwarded along the edge (its equal share)
+    retryRps: number;                               // retries that reached `to` over this edge this tick
+  }>;
+  // For every node: arrivalsRps = Σ over incoming edges of (firstAttemptRps + retryRps),
+  // plus offeredRps.total at the entry. So the UI can label an edge with its retries.
   events: Array<{ kind: 'incident' | 'choice' | 'note' | 'rejected'; text: string }>;
   // A bad action (unknown or unavailable choice, ...) never throws: it becomes a 'rejected' event.
 }
