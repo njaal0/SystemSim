@@ -16,7 +16,7 @@ Every task ends with `npm run typecheck`, `npm run lint`, `npm test` and `npm ru
 ## Done when
 
 - The page uses one set of design tokens (colours, spacing, type) in CSS custom properties. Text and status colours meet WCAG AA contrast (a test checks the token pairs). A reads-only edge no longer uses the dashed style that means trouble elsewhere.
-- When a run finishes, a debrief shows: the choices made, with their ticks and notes; and for the visitor's run and for no choices: failed requests, the share of ticks over the 500 ms target, the worst p99, and the final monthly cost. Neutral wording, no verdicts or colours that rank the runs. It can be reopened until the run is reset.
+- When a run finishes, a debrief shows: the choices made, with their ticks and notes; and for the visitor's run and for no choices: failed requests, the share of ticks over the 500 ms target, the highest p99, and the final monthly cost. Neutral wording, no verdicts or colours that rank the runs. It can be reopened until the run is reset.
 - An assumptions page, linked from the header and the intros, lists in plain English every known simplification (ADR 0002, ADR 0004 and the assumptions notes in CLAUDE.md), and says what the numbers are and are not.
 - `npm run e2e` (Playwright, Chromium) runs in CI and checks: the page loads; a scenario plays; a choice applies and shows in the diagram; the debrief appears at the end; the assumptions page opens; at 375 px the page does not scroll sideways; diagram labels do not overlap other boxes in either scenario, with or without a replica.
 - `npm run screenshots` makes the README screenshots and a 1200 × 630 share image.

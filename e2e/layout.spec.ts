@@ -45,6 +45,12 @@ test.describe("at phone width (375 × 800)", () => {
       await expectNoSidewaysScroll(page);
     });
   }
+
+  test("the assumptions page does not scroll sideways", async ({ page }) => {
+    await page.goto("/#assumptions");
+    await expect(page.getByRole("heading", { level: 2, name: "Assumptions and limits" })).toBeVisible();
+    await expectNoSidewaysScroll(page);
+  });
 });
 
 test.describe("diagram text stays legible on a phone", () => {

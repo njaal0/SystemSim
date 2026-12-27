@@ -30,7 +30,7 @@ Raise a concern rather than quietly changing these.
 
 - **Njål must be able to explain every important part in an interview.** Prefer readable code over clever code. Record significant decisions as short ADRs in `docs/adr/`.
 - **Keep the architecture simple, with clean boundaries.** Prepare for growth through interfaces, not infrastructure. A project about scaling trade-offs should not be over-engineered itself.
-- **Be honest about accuracy.** Capacities and prices are illustrative unless they have a source. Effects the engine cannot measure honestly (stale data, operational complexity) are shown as written notes, never as invented scores. Known simplifications are listed in ADR 0002 and ADR 0004 and will go on the in-app assumptions page.
+- **Be honest about accuracy.** Capacities and prices are illustrative unless they have a source. Effects the engine cannot measure honestly (stale data, operational complexity) are shown as written notes, never as invented scores. Known simplifications are listed in ADR 0002 and ADR 0004 and on the in-app assumptions page (`#assumptions`); a test fails if ADR 0002's list gains a bullet the page does not cover.
 - **Wait until there is a real need** for a backend, accounts, Web Workers or WebAssembly, a plugin system, per-request simulation or more repos.
 
 ## Stack
@@ -81,6 +81,8 @@ src/
 | `App.tsx`, `Controls.tsx`, `ScenarioPicker.tsx`, `ScenarioIntro.tsx`, `ChoicesPanel.tsx`, `EventLog.tsx`, `App.css` | The page: header and links, scenario picker and intro, playback controls, the choices panel (queued, pending and made choices), event log (an incident that changed nothing is quoted as such); stacks into one column below 1024 px, with the diagram right below the controls; from 1024 px the row above the diagram has a fixed height, so new events and choices do not move it |
 | `playback/` | A pure reducer over `handle()` and the `usePlayback` hook: a 333 ms timer, 1× = 3 ticks per second, up to 8×. Choices are queued and apply at the start of the next tick |
 | `diagram/` | Layered SVG layout and the architecture diagram: health, load, arrivals, capacity (servers, cores, the share of requests a cache answered and its warmth, load shedding), first attempts plus retries on each edge (`TickMetrics.edges`), and which edges carry reads only |
+| `debrief/` | The run summary when a run finishes: a pure summary of the metrics history, the same scenario with no choices played through `handle` and memoised, and a modal dialog that shows both side by side with the choices' notes, without ranking them |
+| `assumptions/`, `view.ts` | The assumptions page at `#assumptions`: what the numbers are and are not and every known simplification, in plain English (`content.ts`, checked against ADR 0002, ADR 0004 and the notes below by `content.test.ts`). `view.ts` switches between it and the simulator on the URL's hash; the run stays in `App`, so going back keeps it |
 | `charts/` | uPlot graphs: latency with the 500 ms target, error rate, throughput including requests waiting to retry, illustrative cost, with incident and choice markers (not for incidents that changed nothing) |
 
 **Extension points.**
@@ -89,7 +91,7 @@ src/
 - *Scenario:* a JSON file in `src/scenarios/` that uses existing components and incidents. It needs no engine change.
 
 **Key documents.**
-- `docs/adr/0001`–`0005`: stack and hosting, the flow-based engine, module boundaries, end-to-end latency, UI state and playback.
+- `docs/adr/0001`–`0005`: stack and hosting, the flow-based engine, module boundaries, end-to-end latency, UI state and playback (including the debrief and the hash-based assumptions page).
 - `docs/design/engine-interfaces.md`: the scenario format, the component contract, operations and the message API, kept in step with the code.
 - `docs/design/step-1-engine-tasks.md`: the step 1 task list and the playback assumption (3 ticks per second).
 - `docs/design/step-2-ui-tasks.md`: the step 2 task list and its done checks.

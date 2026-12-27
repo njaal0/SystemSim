@@ -500,6 +500,10 @@ body {
   color: var(--colour-text-muted);
 }
 
+.intro__accuracy a {
+  color: var(--colour-accent);
+}
+
 /* Choices: one card per choice. */
 .choices {
   display: grid;
@@ -574,4 +578,223 @@ body {
 
 .choices__empty {
   margin: 0;
+}
+
+/* Show run summary: below the finished message, while the run is finished. */
+.app .controls__summary {
+  margin-top: var(--space-2);
+}
+
+/* Run summary (debrief). A modal <dialog>, so it sits above the page and the
+   layout behind it does not move. Both run columns share one neutral style:
+   nothing in the colours or alignment ranks one run above the other. */
+.debrief {
+  width: min(40rem, calc(100% - 2 * var(--space-4)));
+  max-height: calc(100% - 2 * var(--space-4));
+  padding: var(--space-4);
+  overflow-y: auto;
+  color: var(--colour-text);
+  background: var(--colour-surface);
+  border: 1px solid var(--colour-border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-panel);
+}
+
+@media (min-width: 768px) {
+  .debrief {
+    padding: var(--space-5);
+  }
+}
+
+.debrief::backdrop {
+  background: var(--overlay-backdrop);
+}
+
+.debrief__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  margin-bottom: var(--space-3);
+}
+
+.debrief__header h2 {
+  margin: 0;
+  font-size: var(--font-size-md);
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.debrief__intro,
+.debrief__definitions,
+.debrief__empty,
+.debrief__accuracy {
+  margin: 0 0 var(--space-3);
+}
+
+.debrief__definitions,
+.debrief__accuracy {
+  font-size: var(--font-size-sm);
+  color: var(--colour-text-muted);
+}
+
+.debrief__accuracy {
+  margin: var(--space-4) 0 0;
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--colour-border);
+}
+
+.debrief__accuracy a {
+  color: var(--colour-accent);
+}
+
+/* The table scrolls sideways inside the dialog on a very narrow screen. */
+.debrief__table-wrap {
+  margin-bottom: var(--space-3);
+  overflow-x: auto;
+}
+
+.debrief__table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--font-size-sm);
+}
+
+.debrief__table th,
+.debrief__table td {
+  padding: var(--space-2) var(--space-3);
+  text-align: left;
+  border-bottom: 1px solid var(--colour-border);
+}
+
+.debrief__table th[scope="col"] {
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.debrief__table th[scope="row"] {
+  padding-left: 0;
+  font-weight: 500;
+}
+
+.debrief__table td {
+  font-variant-numeric: tabular-nums;
+}
+
+.debrief__subheading {
+  margin: var(--space-4) 0 var(--space-2);
+  font-size: var(--font-size-base);
+  font-weight: 600;
+}
+
+.debrief__choices {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.debrief__choice + .debrief__choice {
+  margin-top: var(--space-3);
+}
+
+.debrief__choice-label {
+  margin: 0;
+  font-weight: 500;
+}
+
+.debrief__notes {
+  margin: var(--space-1) 0 0;
+  padding-left: var(--space-5);
+  font-size: var(--font-size-sm);
+}
+
+/* Assumptions page (#assumptions): shown instead of the simulator. One
+   panel of reading text, kept to a readable line length; on a phone it
+   takes the full width and long words wrap instead of widening the page. */
+.assumptions {
+  max-width: 48rem;
+  padding: var(--space-4);
+  background: var(--colour-surface);
+  border: 1px solid var(--colour-border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-panel);
+  overflow-wrap: break-word;
+}
+
+@media (min-width: 768px) {
+  .assumptions {
+    padding: var(--space-6);
+  }
+}
+
+.assumptions__back {
+  display: inline-block;
+  font-size: var(--font-size-sm);
+  font-weight: 500;
+  color: var(--colour-accent);
+  border-radius: 2px;
+}
+
+.assumptions__back:hover,
+.intro__accuracy a:hover,
+.debrief__accuracy a:hover {
+  color: var(--colour-accent-hover);
+}
+
+.assumptions__title {
+  margin: var(--space-4) 0 var(--space-2);
+  font-size: var(--font-size-lg);
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+/* The heading takes focus when the page opens; a focus ring there would
+   look like a control, and the heading is not one. */
+.assumptions__title:focus {
+  outline: none;
+}
+
+.assumptions__intro {
+  max-width: 70ch;
+  margin: 0 0 var(--space-5);
+  color: var(--colour-text-muted);
+}
+
+.assumptions__section {
+  margin-top: var(--space-5);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--colour-border);
+}
+
+.assumptions__section h3 {
+  margin: 0 0 var(--space-3);
+  font-size: var(--font-size-md);
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.assumptions__list {
+  max-width: 70ch;
+  margin: 0;
+}
+
+.assumptions__entry + .assumptions__entry {
+  margin-top: var(--space-4);
+}
+
+.assumptions__entry dt {
+  font-weight: 600;
+}
+
+.assumptions__entry dd {
+  margin: var(--space-1) 0 0;
+}
+
+.assumptions__source {
+  font-size: var(--font-size-sm);
+  color: var(--colour-text-muted);
+}
+
+.assumptions__back--end {
+  margin-top: var(--space-5);
 }

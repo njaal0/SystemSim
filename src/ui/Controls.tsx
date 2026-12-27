@@ -13,6 +13,13 @@
 // The finished message goes in a role="status" region that is always
 // rendered, so screen readers announce it when it appears. The tick count is
 // not live, because it changes several times a second.
+//
+// While the run is finished, "Show run summary" next to the finished message
+// reopens the debrief (debrief/RunDebrief.tsx), which opens by itself when
+// the run ends. The parent passes a ref to it so focus can return there when
+// the debrief closes.
+
+import type { Ref } from "react";
 
 import { SPEEDS, type PlaybackState, type Speed } from "./playback/index.ts";
 import { softDisabled } from "./softDisabled.ts";
@@ -24,9 +31,21 @@ export interface ControlsProps {
   readonly onStep: () => void;
   readonly onReset: () => void;
   readonly onSpeed: (speed: Speed) => void;
+  /** Reopens the run summary; the button is shown only while the run is finished. */
+  readonly onShowSummary?: () => void;
+  readonly summaryButtonRef?: Ref<HTMLButtonElement>;
 }
 
-export function Controls({ state, onPlay, onPause, onStep, onReset, onSpeed }: ControlsProps) {
+export function Controls({
+  state,
+  onPlay,
+  onPause,
+  onStep,
+  onReset,
+  onSpeed,
+  onShowSummary,
+  summaryButtonRef,
+}: ControlsProps) {
   const { status, speed, scenario, simState, error } = state;
   const loaded = status !== "idle";
   const playing = status === "playing";
@@ -83,6 +102,11 @@ export function Controls({ state, onPlay, onPause, onStep, onReset, onSpeed }: C
       <p className="controls__finished" role="status">
         {finished ? "Finished — reset to run again" : ""}
       </p>
+      {finished && onShowSummary !== undefined && (
+        <button ref={summaryButtonRef} type="button" className="controls__summary" onClick={onShowSummary}>
+          Show run summary
+        </button>
+      )}
       {error !== null && (
         <p className="controls__error" role="alert">
           {error}
