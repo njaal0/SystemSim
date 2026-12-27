@@ -225,6 +225,26 @@ describe("lint boundaries", () => {
     });
   });
 
+  describe("e2e", () => {
+    const file = "e2e/example.spec.ts";
+    const e2eBlackBox = "Browser tests are black-box: drive the page, do not import the app's code.";
+
+    it.each(["../src/ui/App", "../vite.config"])("rejects importing %s", async (specifier) => {
+      const reported = await lint(file, `import { value } from "${specifier}";\nexport const used = value;\n`);
+      expectReported(reported, "no-restricted-imports", e2eBlackBox);
+    });
+
+    it("rejects dynamically importing the app's code", async () => {
+      const reported = await lint(file, `export const mod = import("../src/ui/App");\n`);
+      expectReported(reported, "no-restricted-syntax", e2eBlackBox);
+    });
+
+    it("allows importing its own helpers (control case)", async () => {
+      const reported = await lint(file, `import { diagram } from "./helpers.ts";\nexport const find = diagram;\n`);
+      expect(reported).toEqual([]);
+    });
+  });
+
   describe("outside the modules", () => {
     it.each(["src/example.ts", "src/shared/example.ts"])("rejects code in %s", async (file) => {
       const reported = await lint(file, `export const value = 1;\n`);

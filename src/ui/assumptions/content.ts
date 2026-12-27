@@ -3,13 +3,13 @@
 // visitor rather than an engineer.
 //
 // Each entry names the document it comes from (`source`) and quotes a short
-// phrase from it (`sourcePhrase`), word for word. content.test.ts reads the
-// documents and checks that every phrase is really there, and that every
-// bullet in ADR 0002's "Known simplifications" list is covered by exactly one
-// entry. So a simplification added to the ADR without a matching entry here
-// fails the tests, and so does an entry whose source has been reworded. The
-// tests cannot check that an entry says the same thing as its source: that
-// is for review.
+// phrase from it (`sourcePhrase`), word for word. content.test.ts checks that
+// every phrase is really there, so an entry whose source has been reworded
+// fails until it is reviewed. It also guarantees coverage: each
+// simplification in ADR 0002's list needs exactly one entry on the page, and
+// each named consequence in ADR 0004 must be marked as covered or not
+// relevant to visitors. The tests cannot check that an entry says the same
+// thing as its source: that is for review.
 
 export type AssumptionSource = "ADR 0002" | "ADR 0004" | "CLAUDE.md";
 
@@ -342,8 +342,9 @@ export const ASSUMPTION_SECTIONS: readonly AssumptionSection[] = [
         id: "retry-time",
         heading: "Failed attempts add no time",
         text:
-          "A request that succeeds on a retry is charged one second for the wait before each retry, but not " +
-          "the time its failed attempts took. So a retried request can really be slower or faster than shown.",
+          "A request that succeeds on a retry is charged one second before each retry, but nothing for its " +
+          "failed attempts. Real clients may retry sooner, or only after a failed attempt has waited for its " +
+          "timeout, so a retried request can really be faster or slower than shown.",
         source: "ADR 0004",
         sourcePhrase: "The time the failed attempts themselves took (up to the timeout) is not added",
       },
@@ -368,7 +369,7 @@ export const ASSUMPTION_SECTIONS: readonly AssumptionSection[] = [
         text:
           "Each tick is a second of traffic at a different point in the six months, but queues and a " +
           "warming cache carry over from one tick to the next as if the seconds came one after another.",
-        source: "CLAUDE.md",
+        source: "ADR 0002",
         sourcePhrase: "backlogs and cache warm-up carry over between ticks as if they were consecutive seconds",
       },
       {
@@ -377,7 +378,7 @@ export const ASSUMPTION_SECTIONS: readonly AssumptionSection[] = [
         text:
           "Each cache has a share of reads it could answer at best. Orders make some cached pages out of date, " +
           "so it answers less than that. The diagram shows the share it really answered.",
-        source: "CLAUDE.md",
+        source: "ADR 0002",
         sourcePhrase: "A cache's configured hit rate is a best case",
       },
     ],

@@ -17,7 +17,7 @@ Every task ends with `npm run typecheck`, `npm run lint`, `npm test` and `npm ru
 
 - The page uses one set of design tokens (colours, spacing, type) in CSS custom properties. Text and status colours meet WCAG AA contrast (a test checks the token pairs). A reads-only edge no longer uses the dashed style that means trouble elsewhere.
 - When a run finishes, a debrief shows: the choices made, with their ticks and notes; and for the visitor's run and for no choices: failed requests, the share of ticks over the 500 ms target, the highest p99, and the final monthly cost. Neutral wording, no verdicts or colours that rank the runs. It can be reopened until the run is reset.
-- An assumptions page, linked from the header and the intros, lists in plain English every known simplification (ADR 0002, ADR 0004 and the assumptions notes in CLAUDE.md), and says what the numbers are and are not.
+- An assumptions page, linked from the header and the intros, lists in plain English every known simplification (ADR 0002 and ADR 0004), and says what the numbers are and are not.
 - `npm run e2e` (Playwright, Chromium) runs in CI and checks: the page loads; a scenario plays; a choice applies and shows in the diagram; the debrief appears at the end; the assumptions page opens; at 375 px the page does not scroll sideways; diagram labels do not overlap other boxes in either scenario, with or without a replica.
 - `npm run screenshots` makes the README screenshots and a 1200 × 630 share image.
 - `index.html` has a title, description, canonical URL, Open Graph and Twitter card tags pointing at the share image, and a favicon.
@@ -43,16 +43,16 @@ Every task ends with `npm run typecheck`, `npm run lint`, `npm test` and `npm ru
 
 ## Going live (manual steps)
 
-Done once by Njål, in GitHub and at the DNS provider. The deploy workflow (`.github/workflows/deploy.yml`) does the rest on every push to `main`.
+Done once by Njål, in GitHub and in Vercel, which hosts the DNS for `njaalnordal.no`. The deploy workflow (`.github/workflows/deploy.yml`) does the rest on every push to `main`.
 
 **Do steps 2 and 3 before merging the step 5 pull request.** The merge is a push to `main`, so it starts the deploy workflow at once, and its `configure-pages` step fails if Pages is not yet set up. If that happens, the run is not lost: finish steps 2 and 3, then open the failed run in the Actions tab and press Re-run all jobs (or run the workflow by hand, step 5).
 
-1. **Verify the domain (recommended, do it first).** In your account settings, not the repository's: Settings → Pages → Verified domains → Add a domain, enter `njaalnordal.no`, and add the TXT record GitHub shows (host `_github-pages-challenge-njaal0`) at the DNS provider, then press Verify. This stops anyone else's repository from claiming a `njaalnordal.no` subdomain if the site is ever unpublished.
+1. **Verify the domain (recommended, do it first).** In your account settings, not the repository's: Settings → Pages → Verified domains → Add a domain, enter `njaalnordal.no`, and add the TXT record GitHub shows (host `_github-pages-challenge-njaal0`) in Vercel's DNS records for the domain (step 4), then press Verify. This stops anyone else's repository from claiming a `njaalnordal.no` subdomain if the site is ever unpublished.
 2. **Let Actions publish.** Repository Settings → Pages → Build and deployment → Source: **GitHub Actions**.
 3. **Set the custom domain.** Same page → Custom domain: enter `systemsim.njaalnordal.no` and Save. This setting is what serves the site at the domain: for Actions deploys GitHub ignores the `CNAME` file in the build (`public/CNAME` only records the domain next to the code).
-4. **Add the DNS record.** At the DNS provider for `njaalnordal.no`: a **CNAME** record, host `systemsim`, value `njaal0.github.io` (the account's Pages host, without the repository name). Some providers want the full host `systemsim.njaalnordal.no` or a trailing dot on the value.
+4. **Add the DNS record.** The DNS for `njaalnordal.no` is hosted on Vercel, and a wildcard record there currently sends `systemsim.njaalnordal.no` to Vercel, which answers 404 `DEPLOYMENT_NOT_FOUND`. In the Vercel dashboard → Domains → `njaalnordal.no` → DNS records, add a **CNAME** record: name `systemsim`, value `njaal0.github.io` (the account's Pages host, without the repository name). An explicit record takes priority over the wildcard, so only this subdomain moves to GitHub.
 5. **Deploy.** Merge to `main`, or run the Deploy workflow by hand (Actions → Deploy → Run workflow).
-6. **Turn on HTTPS.** Back in Settings → Pages, wait until the DNS check passes and the certificate is issued (minutes, sometimes up to a day), then tick **Enforce HTTPS**. GitHub gets the certificate from Let's Encrypt: if `njaalnordal.no` has a CAA record at the DNS provider, it must allow `letsencrypt.org`, or the certificate is never issued.
+6. **Turn on HTTPS.** Back in Settings → Pages, wait until the DNS check passes and the certificate is issued (minutes, sometimes up to a day), then tick **Enforce HTTPS**. GitHub gets the certificate from Let's Encrypt, so the domain's CAA records must allow `letsencrypt.org`; they already do (checked).
 7. **Check.** `https://systemsim.njaalnordal.no` loads without login, `http://` redirects to it, and `https://systemsim.njaalnordal.no/#assumptions` opens the assumptions page.
 8. **Protect `main` (optional).** Repository Settings → Rules (or Branches) → add a rule for `main` that requires a pull request and the CI checks to pass before merging. The deploy workflow trusts that what reaches `main` has passed CI; this rule makes that a setting instead of a habit.
 

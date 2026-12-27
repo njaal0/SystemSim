@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { TickMetrics } from "../../engine/index.ts";
 import { LATENCY_TARGET_MS } from "../../scenarios/index.ts";
+import { NEGLIGIBLE_RPS } from "../format.ts";
 import { runScenario } from "../testRuns.ts";
 import { costData, errorRateData, latencyData, markersFrom, throughputData } from "./chartData.ts";
 
@@ -50,6 +51,16 @@ describe("chart data", () => {
     expect(target).toEqual([500, 500]);
   });
 
+  it("treats a completed rate below NEGLIGIBLE_RPS as nothing completed, as the run summary does", () => {
+    const real = history[0]!;
+    const residue: TickMetrics = { ...real, tick: 1, completedRps: 1e-16, latency: { p50Ms: 0, p99Ms: 0 } };
+    const atThreshold: TickMetrics = { ...real, tick: 2, completedRps: NEGLIGIBLE_RPS };
+
+    const [, p50] = latencyData([real, residue, atThreshold]);
+
+    expect(p50).toEqual([real.latency.p50Ms, null, real.latency.p50Ms]);
+  });
+
   it("gives the error rate in percent", () => {
     const [, errorRate = []] = errorRateData(history);
 
@@ -75,6 +86,15 @@ describe("chart data", () => {
     const [xs, errorRate] = errorRateData([real, nothingFinished]);
 
     expect(xs).toEqual([real.tick, 1]);
+    expect(errorRate).toEqual([real.errorRate * 100, null]);
+  });
+
+  it("treats finished rates below NEGLIGIBLE_RPS as nothing finished", () => {
+    const real = history[0]!;
+    const residue: TickMetrics = { ...real, tick: 1, completedRps: 1e-16, failedRps: 2e-16, errorRate: 0 };
+
+    const [, errorRate] = errorRateData([real, residue]);
+
     expect(errorRate).toEqual([real.errorRate * 100, null]);
   });
 

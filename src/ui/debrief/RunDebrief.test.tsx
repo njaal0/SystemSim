@@ -87,6 +87,22 @@ describe("RunDebrief", () => {
     expect(within(dialog()).getByRole("link", { name: "What the model leaves out" }).getAttribute("href")).toBe("#assumptions");
   });
 
+  it("styles the two runs' columns alike, so nothing marks one run above the other", () => {
+    renderDebrief();
+
+    const rows = within(dialog()).getAllByRole("row").slice(1);
+    expect(rows).toHaveLength(4);
+    for (const row of rows) {
+      const cells = [...row.querySelectorAll("td")];
+      expect(cells).toHaveLength(2);
+      for (const cell of cells) {
+        // Only the text may differ: no class, inline style, data attribute or wrapper element.
+        expect(cell.attributes).toHaveLength(0);
+        expect(cell.children).toHaveLength(0);
+      }
+    }
+  });
+
   it("uses no ranking words", () => {
     renderDebrief();
     expect(rankingWordsIn(dialog().textContent)).toEqual([]);

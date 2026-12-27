@@ -9,7 +9,7 @@
 //   second of traffic), rounded to a whole number. These are user-facing
 //   failures, the ones no one retries. The engine's fluid model can leave a
 //   residue such as 1e-16 where the answer is zero, so per-tick rates below
-//   NEGLIGIBLE_RPS count as 0.
+//   NEGLIGIBLE_RPS (../format.ts) count as 0.
 // - Ticks over target: ticks whose end-to-end p99 was over the latency
 //   target, plus ticks where requests were offered but none completed. The
 //   engine reports a p99 of 0 when nothing completed, but nobody got a timely
@@ -23,9 +23,7 @@
 //   notes: the trade-offs it does not measure).
 
 import type { TickMetrics } from "../../engine/index.ts";
-
-/** Rates below this, in requests per second, are rounding residue and count as 0. */
-export const NEGLIGIBLE_RPS = 1e-9;
+import { NEGLIGIBLE_RPS } from "../format.ts";
 
 export interface ChoiceMade {
   readonly tick: number;

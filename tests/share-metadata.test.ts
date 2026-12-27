@@ -106,4 +106,8 @@ describe("index.html share metadata", () => {
     expect(png?.["sizes"]).toBe("32x32");
     expect(pngSize(path.join(repoRoot, "public", "favicon-32.png"))).toEqual({ width: 32, height: 32 });
   });
+
+  it("has a CNAME in public/, which the build copies, naming the same host as the canonical URL", () => {
+    expect(fs.readFileSync(path.join(repoRoot, "public", "CNAME"), "utf8").trim()).toBe(new URL(SITE_URL).host);
+  });
 });

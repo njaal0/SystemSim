@@ -1,19 +1,8 @@
 // Keeps the assumptions page honest against the documents it summarises.
-//
-// - Every entry quotes a phrase from its source document, and the phrase
-//   must really be there, so a reworded source fails until the entry is
-//   reviewed. This proves the source still contains the phrase, not that
-//   the entry says the same thing as the source: that is for review.
-// - ADR 0002's "Known simplifications" list is read from the ADR itself, and
-//   each bullet must be covered by exactly one entry (and each entry that
-//   quotes the list by exactly one bullet). Adding a simplification to the
-//   ADR without adding it to the page fails here.
-// - ADR 0004's consequences are bold-named paragraphs. Each one is either an
-//   approximation a visitor should know about, and then covered by an entry,
-//   or listed here as not one; a new named paragraph fails until it is
-//   sorted into one of the two.
-// - CLAUDE.md's "Assumptions page notes": each note must be covered, unless
-//   it says all its items are in ADR 0002 (then the check above covers it).
+// Each simplification in ADR 0002's list needs exactly one entry on the page,
+// and each named consequence in ADR 0004 must be marked as covered or not
+// relevant to visitors. Every entry's quoted phrase must still be in its
+// source, so a reworded source fails until the entry is reviewed.
 
 import { describe, expect, it } from "vitest";
 
@@ -176,57 +165,6 @@ describe("assumptions content", () => {
     it("include the context's point that percentiles are pieced together", () => {
       const context = adr0004.split("\n").find((line) => line.includes("the percentiles have to be put together"));
       expect(coveringEntries(context ?? "")).not.toHaveLength(0);
-    });
-  });
-
-  describe("CLAUDE.md's assumptions page notes", () => {
-    const notes = sectionBullets(claudeMd, "## Known follow-ups").filter((bullet) =>
-      bullet.startsWith("**Assumptions page notes"),
-    );
-
-    it("are read from CLAUDE.md", () => {
-      expect(notes.length).toBeGreaterThanOrEqual(1);
-    });
-
-    // A note marked "(all in ADR 0002)" paraphrases the ADR, so it cannot be
-    // matched word for word. Each of its items is paired with an entry here
-    // instead, so an item added to the note cannot pass unnoticed.
-    it("have an entry for every item of a note that says it is all in ADR 0002", () => {
-      const itemEntries: Readonly<Record<string, string>> = {
-        "a read replica does no work": "replica-for-free",
-        "cache invalidation follows the share of writes": "cache-invalidation",
-        "turned-away visitors never come back": "shed-visitors-gone",
-        "a node splits each request class equally": "equal-split",
-      };
-      const items = notes
-        .filter((note) => note.includes("(all in ADR 0002)"))
-        .flatMap((note) => note.replace(/^.*?\(all in ADR 0002\):?/, "").split(/;|(?<=\.) (?=[A-Z])/))
-        .map((item) => item.trim());
-
-      expect(items.length).toBeGreaterThan(0);
-      for (const item of items) {
-        const known = Object.keys(itemEntries).filter((phrase) => item.includes(phrase));
-        expect(known, item).toHaveLength(1);
-        expect(entries.map((entry) => entry.id), item).toContain(itemEntries[known[0] ?? ""]);
-      }
-    });
-
-    it("are each covered: by an entry, or by the ADR 0002 check when the note says so", () => {
-      const fromClaude = entries.filter((entry) => entry.source === "CLAUDE.md");
-      for (const note of notes) {
-        if (note.includes("(all in ADR 0002)")) continue;
-        // Each sentence of the note is covered by an entry that quotes it.
-        const sentences = note
-          .replace(/^\*\*[^*]+\*\*\s*/, "")
-          .split(/(?<=\.) (?=[A-Z])/);
-        const perSentence = sentences.map((sentence) =>
-          fromClaude.filter((entry) => sentence.includes(entry.sourcePhrase)),
-        );
-        expect(perSentence.length, note).toBeGreaterThan(0);
-        sentences.forEach((sentence, index) => {
-          expect(perSentence[index], sentence).not.toHaveLength(0);
-        });
-      }
     });
   });
 });

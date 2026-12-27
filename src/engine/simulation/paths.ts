@@ -54,8 +54,9 @@
 // say "read: lb → app → db (retried)".
 //
 // Simplification: the delay counts whole ticks only. The time the failed
-// attempt itself took before it failed (up to the timeout) is NOT added, so
-// a retried request's latency is still understated (ADR 0004).
+// attempt itself took before it failed (up to the timeout) is NOT added, and
+// a real client may retry sooner than one tick, so a retried request's real
+// latency can be higher or lower than shown (ADR 0004).
 //
 // Edge cases:
 //

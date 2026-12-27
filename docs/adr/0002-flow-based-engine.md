@@ -54,4 +54,6 @@ The engine is a **fluid (flow) model** that advances in fixed time steps called 
   - A cache warms up at a fixed rate with time (`warmupSeconds`), whatever the traffic it sees. A down cache is bypassed at no cost: requests pass it with no added time and no failures, as if the app fell back to the database at once.
   - Visitors turned away by load shedding never come back later.
   - A node splits each request class equally over the edges that carry it, whatever the capacity behind them (a replica gets as many reads as the database, however big each is).
+  - In a scenario that compresses time (item 11), such as Growing pains, each tick shows one second of traffic at that point in the growth, but backlogs and cache warm-up carry over between ticks as if they were consecutive seconds.
+  - A cache's configured hit rate is a best case: writes invalidate entries, so it answers less, and the diagram shows the measured share.
 - Individual-request simulation stays under "wait until there is a real need".
