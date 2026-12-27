@@ -1,7 +1,8 @@
 // The header's theme switch: a toggle button named "Dark theme", pressed
 // while the dark theme is on (the standard pattern, so a screen reader
-// announces its state). The tooltip says what a click will do, and so does
-// the icon: a sun in dark mode, a moon in light mode. The icons are inline
+// announces its state). The icon shows the theme that is on, a moon in dark
+// mode and a sun in light mode, and the tooltip says what a click will do,
+// e.g. "Switch to light theme". The icons are inline
 // SVG in currentColor, so they follow the button's text colour in both
 // themes. The state lives in useTheme (App).
 
@@ -25,7 +26,7 @@ export function ThemeToggle({ theme, onChange }: ThemeToggleProps) {
         onChange(next);
       }}
     >
-      {next === "light" ? <SunIcon /> : <MoonIcon />}
+      {theme === "dark" ? <MoonIcon /> : <SunIcon />}
     </button>
   );
 }

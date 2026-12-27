@@ -1,0 +1,92 @@
+/* Assumptions page (#assumptions, AssumptionsPage.tsx): shown instead of the
+   simulator. One panel of reading text, kept to a readable line length; on a
+   phone it takes the full width and long words wrap instead of widening the
+   page. */
+
+.assumptions {
+  max-width: 48rem;
+  margin: var(--space-3);
+  padding: var(--space-4);
+  background: var(--colour-surface);
+  border: 1px solid var(--colour-border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-panel);
+  overflow-wrap: break-word;
+}
+
+@media (width >= 48em) {
+  .assumptions {
+    margin: var(--space-5) auto;
+    padding: var(--space-6);
+  }
+}
+
+.assumptions__back {
+  display: inline-block;
+  font-size: var(--font-size-sm);
+  font-weight: 500;
+  color: var(--colour-accent);
+  border-radius: 2px;
+}
+
+.assumptions__back:hover {
+  color: var(--colour-accent-hover);
+}
+
+.assumptions__back--end {
+  margin-top: var(--space-5);
+}
+
+.assumptions__title {
+  margin: var(--space-4) 0 var(--space-2);
+  font-size: var(--font-size-lg);
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+/* The heading takes focus when the page opens; a focus ring there would
+   look like a control, and the heading is not one. */
+.assumptions__title:focus {
+  outline: none;
+}
+
+.assumptions__intro {
+  max-width: 70ch;
+  margin: 0 0 var(--space-5);
+  color: var(--colour-text-muted);
+}
+
+.assumptions__section {
+  margin-top: var(--space-5);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--colour-border);
+}
+
+.assumptions__section h3 {
+  margin: 0 0 var(--space-3);
+  font-size: var(--font-size-md);
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.assumptions__list {
+  max-width: 70ch;
+  margin: 0;
+}
+
+.assumptions__entry + .assumptions__entry {
+  margin-top: var(--space-4);
+}
+
+.assumptions__entry dt {
+  font-weight: 600;
+}
+
+.assumptions__entry dd {
+  margin: var(--space-1) 0 0;
+}
+
+.assumptions__source {
+  font-size: var(--font-size-sm);
+  color: var(--colour-text-muted);
+}

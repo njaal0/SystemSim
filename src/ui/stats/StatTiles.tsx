@@ -30,7 +30,7 @@ export function StatTiles({ latest, latencyTargetMs }: StatTilesProps) {
 
   return (
     <section className="stat-tiles" aria-labelledby={headingId}>
-      <h2 id={headingId} className="stat-tiles__heading">
+      <h2 id={headingId} className="caps-label stat-tiles__heading">
         Latest tick
       </h2>
       <dl className="stat-tiles__list">

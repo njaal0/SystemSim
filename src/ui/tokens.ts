@@ -26,7 +26,11 @@ const dark = {
   surface: "#131920",
   /** Hovered and soft-disabled buttons. */
   surfaceSubtle: "#1c242e",
-  /** Panel and divider borders: decorative, not a contrast pair. */
+  /**
+   * Panel and divider borders, the diagram's dot grid and the empty track of
+   * the load and progress bars. Decorative in itself; the bars drawn on the
+   * track are contrast pairs.
+   */
   border: "#2b3542",
   /** Borders that carry meaning: diagram boxes, edges, button hover. */
   borderStrong: "#6c7889",

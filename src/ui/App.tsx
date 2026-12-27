@@ -1,7 +1,9 @@
-// The app shell: header (with the theme switch), scenario picker and intro,
-// playback controls, the architecture diagram, the choices, the event log
-// and the graphs, all fed from one usePlayback state. Cold cache loads on start, because it goes
-// wrong fastest.
+// The app shell, laid out like an observability console: a top bar (brand,
+// tagline, scenario switch, links, theme switch), then the scenario intro,
+// the playback toolbar, the architecture diagram with the choices beside it,
+// the live stat tiles, the event log and the graphs, all fed from one
+// usePlayback state. App.css places them. Cold cache loads on start, because
+// it goes wrong fastest.
 //
 // The run summary (debrief/RunDebrief.tsx) opens by itself when a run
 // finishes, and "Show run summary" in the controls reopens it. It exists
@@ -42,10 +44,11 @@ import { EventLog } from "./EventLog.tsx";
 import { usePlayback } from "./playback/index.ts";
 import { ScenarioIntro } from "./ScenarioIntro.tsx";
 import { ScenarioPicker } from "./ScenarioPicker.tsx";
+import { StatTiles } from "./stats/StatTiles.tsx";
 import { useTheme } from "./theme.ts";
 import { ThemeToggle } from "./ThemeToggle.tsx";
 import { ASSUMPTIONS_HASH, useView } from "./view.ts";
-import { getScenario, scenarios } from "../scenarios/index.ts";
+import { getScenario, LATENCY_TARGET_MS, scenarios } from "../scenarios/index.ts";
 import "./tokens.css";
 import "./App.css";
 
@@ -119,6 +122,17 @@ export function App() {
       <header className="app__header">
         <h1 className="app__title">SystemSim</h1>
         <p className="app__tagline">See how software systems behave under load, failure and growth.</p>
+        {/* Only on the simulator: picking a scenario on the assumptions page would reset the run unseen. */}
+        {view === "simulator" && (
+          <ScenarioPicker
+            scenarios={scenarios}
+            currentId={scenario?.id ?? null}
+            // The picker ignores the scenario already loaded, so this only ever loads another one.
+            onPick={(picked) => {
+              playback.load(picked.data);
+            }}
+          />
+        )}
         <nav className="app__links" aria-label="About">
           <a
             ref={headerLinkRef}
@@ -140,18 +154,10 @@ export function App() {
         <AssumptionsPage />
       ) : (
         <main className="app__main">
-          <ScenarioPicker
-            scenarios={scenarios}
-            currentId={scenario?.id ?? null}
-            // The picker ignores the scenario already loaded, so this only ever loads another one.
-            onPick={(picked) => {
-              playback.load(picked.data);
-            }}
-          />
-
           {entry !== undefined && (
             <ScenarioIntro
               title={entry.title}
+              summary={entry.summary}
               intro={entry.intro}
               assumptionsLinkRef={introLinkRef}
               onOpenAssumptions={() => {
@@ -174,16 +180,22 @@ export function App() {
           />
 
           <section className="app__panel app__diagram" aria-labelledby="diagram-heading">
-            <h2 id="diagram-heading">Architecture</h2>
+            <h2 id="diagram-heading" className="caps-label">
+              Architecture
+            </h2>
             {simState !== null && <ArchitectureDiagram state={simState} metrics={history.at(-1)} />}
           </section>
 
           <ChoicesPanel state={state} onChoose={playback.choose} />
 
+          <StatTiles latest={history.at(-1)} latencyTargetMs={LATENCY_TARGET_MS} />
+
           <EventLog events={state.events} />
 
-          <section className="app__panel app__metrics" aria-labelledby="metrics-heading">
-            <h2 id="metrics-heading">Metrics</h2>
+          <section className="app__metrics" aria-labelledby="metrics-heading">
+            <h2 id="metrics-heading" className="caps-label">
+              Metrics
+            </h2>
             {timeLabel === undefined ? (
               <MetricsCharts history={history} theme={theme} />
             ) : (

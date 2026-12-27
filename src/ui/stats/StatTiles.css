@@ -1,7 +1,9 @@
 /* The stat tiles (StatTiles.tsx): four headline numbers in a row, two by two
    when the space is narrow. Sized by a container query on the section, so
    the tiles wrap by the width they are given, wherever the layout puts them.
-   Only tokens from tokens.css, so the tiles follow the active theme. */
+   Only tokens from tokens.css, so the tiles follow the active theme. The
+   heading's lettering is the shell's shared small-capitals label
+   (.caps-label in App.css), like every panel heading. */
 
 .stat-tiles {
   container-type: inline-size;
@@ -11,11 +13,6 @@
 
 .stat-tiles__heading {
   margin: 0 0 var(--space-2);
-  font-size: var(--font-size-xs);
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--colour-text-muted);
 }
 
 .stat-tiles__list {
@@ -41,7 +38,7 @@
   border: 1px solid var(--colour-border);
   border-left: 3px solid var(--colour-border);
   border-radius: var(--radius);
-  box-shadow: var(--shadow-sm);
+  box-shadow: var(--shadow-panel);
 }
 
 .stat-tile[data-status="warning"] {

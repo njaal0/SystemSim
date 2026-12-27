@@ -35,6 +35,7 @@ import { ASSUMPTIONS_HASH } from "../view.ts";
 import { noChoiceSummary } from "./baseline.ts";
 import { formatCount, formatHighestP99, formatMonthlyCost, formatTicksOverTarget } from "./format.ts";
 import { summariseRun, type RunSummary } from "./summary.ts";
+import "./RunDebrief.css";
 
 export interface RunDebriefProps {
   readonly open: boolean;

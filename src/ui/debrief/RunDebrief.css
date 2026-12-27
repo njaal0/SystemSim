@@ -1,0 +1,128 @@
+/* Run summary (RunDebrief.tsx). A modal <dialog>, so it sits above the page
+   and the layout behind it does not move. Both run columns share one
+   neutral style: nothing in the colours or alignment ranks one run above
+   the other. Its Close button uses the shell's button style (App.css). */
+
+.debrief {
+  width: min(40rem, calc(100% - 2 * var(--space-4)));
+  max-height: calc(100% - 2 * var(--space-4));
+  padding: var(--space-4);
+  overflow-y: auto;
+  color: var(--colour-text);
+  background: var(--colour-surface);
+  border: 1px solid var(--colour-border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-dialog);
+}
+
+@media (width >= 48em) {
+  .debrief {
+    padding: var(--space-5);
+  }
+}
+
+.debrief::backdrop {
+  background: var(--overlay-backdrop);
+}
+
+.debrief__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  margin-bottom: var(--space-3);
+}
+
+.debrief__header h2 {
+  margin: 0;
+  font-size: var(--font-size-md);
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.debrief__intro,
+.debrief__definitions,
+.debrief__empty,
+.debrief__accuracy {
+  margin: 0 0 var(--space-3);
+}
+
+.debrief__definitions,
+.debrief__accuracy {
+  font-size: var(--font-size-sm);
+  color: var(--colour-text-muted);
+}
+
+.debrief__accuracy {
+  margin: var(--space-4) 0 0;
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--colour-border);
+}
+
+.debrief__accuracy a {
+  color: var(--colour-accent);
+}
+
+.debrief__accuracy a:hover {
+  color: var(--colour-accent-hover);
+}
+
+/* The table scrolls sideways inside the dialog on a very narrow screen. */
+.debrief__table-wrap {
+  margin-bottom: var(--space-3);
+  overflow-x: auto;
+}
+
+.debrief__table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--font-size-sm);
+}
+
+.debrief__table th,
+.debrief__table td {
+  padding: var(--space-2) var(--space-3);
+  text-align: left;
+  border-bottom: 1px solid var(--colour-border);
+}
+
+.debrief__table th[scope="col"] {
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.debrief__table th[scope="row"] {
+  padding-left: 0;
+  font-weight: 500;
+}
+
+.debrief__table td {
+  font-variant-numeric: tabular-nums;
+}
+
+.debrief__subheading {
+  margin: var(--space-4) 0 var(--space-2);
+  font-size: var(--font-size-base);
+  font-weight: 600;
+}
+
+.debrief__choices {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.debrief__choice + .debrief__choice {
+  margin-top: var(--space-3);
+}
+
+.debrief__choice-label {
+  margin: 0;
+  font-weight: 500;
+}
+
+.debrief__notes {
+  margin: var(--space-1) 0 0;
+  padding-left: var(--space-5);
+  font-size: var(--font-size-sm);
+}

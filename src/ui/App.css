@@ -1,36 +1,54 @@
-/* App shell layout. Panels on a slightly different page colour, one accent
-   colour, in a dark theme (the default) or a light one. Every value comes
-   from the design tokens in tokens.css, which switch with the theme.
-   Below 1024 px (phones and tablets): one column, every panel stacked in the
-   order picker, intro, controls, diagram, choices, events, metrics, so the
-   diagram is right below the controls that drive it. The DOM follows the
-   same order, so reading and tab order match what is shown. From 768 px the
-   page and panels get more padding and the choice cards sit side by side.
-   One column, not two, up to 1023 px: three columns there leave the event
-   log a strip too narrow to read and wrap the speed control, and two columns
-   would squeeze the log and the controls in the same way. In one column
-   every panel gets the full width, and panels that grow (choices, events)
-   are below the diagram, so they never push it down.
-   Desktop (from 1024 px, three equal tracks): the picker beside the scenario
-   intro; the playback controls with the event log below them, beside the
-   choices; then the diagram and the graphs, each at full width. The narrow
-   third holds the picker, the controls and the event log; the wide two
-   thirds hold the intro and the choices. On desktop the diagram is shown
-   after the choices, while the DOM keeps it after the controls, so the
-   reading and focus order follow the DOM and match the phone order.
-   The diagram has a row of its own because it needs the width: with four
-   columns of nodes it is drawn at no less than 925 px (MIN_SCALE in
-   ArchitectureDiagram.tsx), more than two thirds of a 1280 px page, so it
-   would scroll there. The event log goes under the controls, beside the
-   taller choices panel, where that column would otherwise be empty, and it
-   sits next to the choices it records. That leaves the graphs the full
-   width, instead of two thirds beside a mostly empty event log.
-   On desktop the diagram must not move down while the visitor watches it,
-   so the row above it has a fixed height: the event log panel has a fixed
-   height and scrolls inside, and the choices panel adds no height of its
-   own (contain: size). It fills the height of the controls and the log, and
-   scrolls inside if it ever needs more; its list of choices made scrolls
-   after a few entries, so that is rare.
+/* The app shell: the top bar, the grid of panels, and the console look the
+   panels share (1 px borders and small radii, small capital labels, compact
+   ghost buttons, segmented controls, one accent colour, monospaced numbers).
+   Every value comes from the design tokens in tokens.css, which switch with
+   the theme. The run summary and the assumptions page have stylesheets of
+   their own (debrief/RunDebrief.css, assumptions/AssumptionsPage.css).
+
+   Breakpoints are in em, so they follow the browser's default font size: at
+   16 px, 48em is 768 px, 64em is 1024 px and 80em is 1280 px. With a larger
+   default font every rem-sized part is wider, so the layout steps down a
+   width sooner instead of squeezing the diagram.
+
+   The top bar runs the full width of the window; from 48em its content lines
+   up with the main column (at most 100rem, centred).
+   - Below 48em: the brand and the scenario switch on one row, the links and
+     the theme switch on the next. The tagline is hidden, to save height.
+   - From 48em: brand, scenario switch, links and theme switch on one row,
+     the tagline on a row below them.
+   - From 80em: all on one row, the tagline right after the brand.
+   Everything is drawn in source order except the tagline between 48em and
+   80em (the one `order` below). It is plain text, so the focus order still
+   matches what is shown at every width.
+
+   The main column:
+   - Below 64em (phones and tablets): one column, in the order intro,
+     playback toolbar, diagram, choices, stat tiles, events, graphs, so the
+     diagram is right below the controls that drive it. The DOM follows the
+     same order, so reading and tab order match what is shown.
+   - From 64em: the diagram at full width, with the choices beside the event
+     log below it (the log stretches to the choices' height and scrolls
+     inside), then the tiles and the graphs. A rail beside the diagram does
+     not fit yet: with four columns of nodes the diagram is drawn at no less
+     than 925 px (MIN_SCALE in ArchitectureDiagram.tsx).
+   - From 80em: the choices in a rail on the right, from the diagram's top to
+     the end of the graphs; the diagram, tiles, log and graphs fill the left
+     column. The rail is sticky and at most one window tall, and scrolls
+     inside, so every choice is in reach wherever the page is scrolled. It
+     spans rows far taller than a window, so it never stretches one, and
+     nothing in it can move the diagram.
+     The rail takes what the left column leaves, between 17rem and 22.5rem.
+     The left column keeps at least 60rem (960 px at 16 px): inside the
+     diagram panel's 1 px borders and 0.5rem padding that leaves 942 px, so
+     the diagram's 925 px never scroll sideways. At exactly 80em the rail is
+     1280 - 2 × 16 (main padding) - 12 (gap) - 960 = 276 px, just over 17rem.
+
+   The diagram must not move down while the visitor watches it, so from 64em
+   nothing above it changes height during a run: the intro's text is fixed
+   per scenario (only "Read more" opens it), and the playback toolbar stays
+   on one row, with room for the finished message and "Show run summary".
+   Below 64em the toolbar wraps, so the end of a run can add a row to it.
+
    Grid tracks use minmax(0, 1fr) and grid children min-width: 0, so wide
    content (the diagram's SVG, chart canvases) scrolls or shrinks inside its
    own panel instead of widening the page. */
@@ -63,230 +81,60 @@ body {
   border: 0;
 }
 
-.app {
-  max-width: 1280px;
-  margin: 0 auto;
-  padding: var(--space-4);
-}
-
-/* Links and buttons share one focus ring. */
-.app :focus-visible {
+/* Links and buttons share one focus ring. An element only script focuses
+   (tabindex -1, such as the assumptions page's heading when it opens) is not
+   a control, so it gets none. */
+.app :focus-visible:not([tabindex="-1"]) {
   outline: 2px solid var(--colour-accent);
   outline-offset: 2px;
 }
 
-/* Header */
-.app__header {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: var(--space-1) var(--space-4);
-  margin-bottom: var(--space-5);
-  padding-bottom: var(--space-4);
-  border-bottom: 1px solid var(--colour-border);
-}
-
-.app__title {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  margin: 0;
-  font-size: var(--font-size-lg);
-  font-weight: 700;
-  letter-spacing: -0.01em;
-}
-
-/* A small accent mark before the title. Decorative: the content is empty, so
-   the heading's text stays "SystemSim". */
-.app__title::before {
-  content: "";
-  width: 0.625em;
-  height: 0.625em;
-  background: var(--colour-accent);
-  border-radius: 3px;
-}
-
-.app__tagline {
-  flex: 1 1 16rem;
-  margin: 0;
-  color: var(--colour-text-muted);
-}
-
-.app__links {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1) var(--space-4);
-  font-size: var(--font-size-sm);
-  font-weight: 500;
-}
-
-.app__links a {
-  color: var(--colour-accent);
-  text-decoration-thickness: 1px;
-  text-underline-offset: 0.2em;
-  border-radius: 2px;
-}
-
-.app__links a:hover {
-  color: var(--colour-accent-hover);
-}
-
-/* The theme switch, after the links: a square icon button. */
-.app .theme-toggle {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  align-self: center;
-  width: 2.25rem;
-  padding: 0;
-  color: var(--colour-text-muted);
-}
-
-.app .theme-toggle:hover {
-  color: var(--colour-text);
-}
-
-.theme-toggle__icon {
-  width: 1.125rem;
-  height: 1.125rem;
-}
-
-/* Grid */
-.app__main {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  grid-template-areas:
-    "picker"
-    "intro"
-    "controls"
-    "diagram"
-    "choices"
-    "events"
-    "metrics";
-  gap: var(--space-4);
-}
-
-.app__main > * {
-  min-width: 0;
-}
-
-.app__picker {
-  grid-area: picker;
-}
-
-.app__intro {
-  grid-area: intro;
-}
-
-.app__controls {
-  grid-area: controls;
-}
-
-.app__choices {
-  grid-area: choices;
-}
-
-.app__diagram {
-  grid-area: diagram;
-  overflow-x: auto;
-}
-
-.app__events {
-  grid-area: events;
-}
-
-.app__metrics {
-  grid-area: metrics;
-}
-
-@media (min-width: 768px) {
-  .app {
-    padding: var(--space-5) var(--space-6) var(--space-6);
-  }
-
-  .app__main {
-    gap: var(--space-5);
-  }
-}
-
-@media (min-width: 1024px) {
-  .app__main {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    grid-template-areas:
-      "picker intro intro"
-      "controls choices choices"
-      "events choices choices"
-      "diagram diagram diagram"
-      "metrics metrics metrics";
-  }
-
-  /* A fixed height, whatever the number of events: the log scrolls inside. */
-  .app__events {
-    display: flex;
-    flex-direction: column;
-    height: 32rem;
-  }
-
-  .app__events .event-log {
-    flex: 1 1 auto;
-    min-height: 0;
-    max-height: none;
-  }
-
-  /* No height of its own: it stretches to the controls and the log beside it. */
-  .app__choices {
-    contain: size;
-    overflow-y: auto;
-  }
-
-  /* About five entries, then it scrolls inside. */
-  .choices__list--made {
-    max-height: 7.5rem;
-    overflow-y: auto;
-  }
-}
-
 /* Panels */
 .app__panel {
-  padding: var(--space-4);
+  padding: var(--space-3);
   background: var(--colour-surface);
   border: 1px solid var(--colour-border);
   border-radius: var(--radius);
   box-shadow: var(--shadow-panel);
 }
 
-@media (min-width: 768px) {
-  .app__panel {
-    padding: var(--space-5);
-  }
+.app__panel > h2,
+.app__metrics > h2 {
+  margin: 0 0 var(--space-2);
 }
 
-.app__panel h2 {
-  margin: 0 0 var(--space-3);
-  font-size: var(--font-size-md);
+/* Small labels in capitals, muted and letter-spaced: panel and section
+   headings, the choices' sub-headings, the stat tiles' heading and the kind
+   of each event. */
+.caps-label {
+  font-size: var(--font-size-2xs);
   font-weight: 600;
-  line-height: 1.3;
+  line-height: 1.4;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--colour-text-muted);
 }
 
-/* Buttons. Secondary by default; .button--primary for the main action;
-   aria-pressed for a selected option. Soft-disabled buttons (aria-disabled,
-   see softDisabled.ts) stay focusable, so they keep the focus ring. */
+/* Buttons: compact ghost buttons by default; .button--primary for the main
+   action; .segmented__option for a joined segmented control. Soft-disabled
+   buttons (aria-disabled, see softDisabled.ts) stay focusable, so they keep
+   the focus ring. */
 .app button {
-  min-height: 2.25rem;
-  padding: var(--space-2) var(--space-3);
+  min-height: 2rem;
+  padding: var(--space-1) var(--space-3);
   font: inherit;
   font-size: var(--font-size-sm);
   font-weight: 500;
   line-height: 1.25;
   color: var(--colour-text);
-  background: var(--colour-surface);
+  background: transparent;
   border: 1px solid var(--colour-border);
   border-radius: var(--radius-sm);
-  box-shadow: var(--shadow-sm);
   cursor: pointer;
   transition:
     background-color 120ms ease,
-    border-color 120ms ease;
+    border-color 120ms ease,
+    color 120ms ease;
 }
 
 .app button:hover:not(:disabled):not([aria-disabled="true"]) {
@@ -295,6 +143,7 @@ body {
 }
 
 .app .button--primary {
+  font-weight: 600;
   color: var(--colour-accent-text);
   background: var(--colour-accent);
   border-color: var(--colour-accent);
@@ -305,120 +154,533 @@ body {
   border-color: var(--colour-accent-hover);
 }
 
-.app button[aria-pressed="true"],
-.app button[aria-pressed="true"]:hover:not(:disabled):not([aria-disabled="true"]) {
-  color: var(--colour-accent-text);
-  background: var(--colour-accent);
-  border-color: var(--colour-accent);
-}
-
-/* Soft-disabled: muted text on a flat grey, no shadow. Not faded with
-   opacity, so the label keeps its contrast. */
+/* Soft-disabled: muted text and a plain border. Not faded with opacity, so
+   the label keeps its contrast. */
 .app button:disabled,
 .app button[aria-disabled="true"] {
   color: var(--colour-text-muted);
-  background: var(--colour-surface-subtle);
+  background: transparent;
   border-color: var(--colour-border);
-  box-shadow: none;
   cursor: not-allowed;
 }
 
-/* Scenario picker */
-.picker {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-4);
+/* Segmented controls (the scenario switch, the speeds): joined buttons,
+   always on one row, so the first and last keep their rounded outer
+   corners. The selected one is marked by its accent border, text and fill,
+   and announced by aria-pressed. */
+.segmented {
+  display: flex;
+  flex-wrap: nowrap;
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
-.picker__item {
-  min-width: 0;
+.app .segmented__option {
+  border-radius: 0;
+  white-space: nowrap;
 }
 
-.picker__button {
+.app .segmented > * + * .segmented__option,
+.app .segmented > .segmented__option + .segmented__option {
+  margin-left: -1px;
+}
+
+.app .segmented > :first-child .segmented__option,
+.app .segmented > .segmented__option:first-child {
+  border-radius: var(--radius-sm) 0 0 var(--radius-sm);
+}
+
+.app .segmented > :last-child .segmented__option,
+.app .segmented > .segmented__option:last-child {
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+}
+
+.app .segmented__option[aria-pressed="true"],
+.app .segmented__option[aria-pressed="true"]:hover:not(:disabled):not([aria-disabled="true"]) {
   font-weight: 600;
+  color: var(--colour-accent);
+  background: var(--colour-surface-subtle);
+  border-color: var(--colour-accent);
 }
 
-.picker__summary {
-  margin: var(--space-1) 0 0;
-  font-size: var(--font-size-sm);
+/* Keeps the selected and focused segment's border and ring above its neighbours. */
+.app .segmented__option[aria-pressed="true"],
+.app .segmented__option:focus-visible {
+  position: relative;
+  z-index: 1;
+}
+
+/* Top bar (see the top comment for its rows at each width). */
+.app__header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  background: var(--colour-surface);
+  border-bottom: 1px solid var(--colour-border);
+}
+
+.app__title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  font-size: var(--font-size-md);
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+}
+
+/* A small accent mark before the title. Decorative: the content is empty, so
+   the heading's text stays "SystemSim". */
+.app__title::before {
+  content: "";
+  width: 0.75em;
+  height: 0.75em;
+  background: var(--colour-accent);
+  border-radius: 3px;
+}
+
+.app__tagline {
+  display: none;
+  margin: 0;
+  font-size: var(--font-size-xs);
   color: var(--colour-text-muted);
 }
 
-/* Controls */
+/* On a phone the scenario switch sits at the end of the brand's row, and
+   the theme switch at the end of the links' row. */
+.app__picker {
+  margin-left: auto;
+}
+
+.app .picker__button {
+  padding-inline: var(--space-2);
+}
+
+.app__links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+  font-size: var(--font-size-sm);
+}
+
+.app__links a {
+  color: var(--colour-text-muted);
+  text-decoration: none;
+  border-radius: 2px;
+}
+
+.app__links a:hover,
+.app__links a[aria-current="page"] {
+  color: var(--colour-text);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.25em;
+}
+
+/* The theme switch: a square icon button with no border until hovered; the
+   icon shows the theme that is on. */
+.app .theme-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2rem;
+  margin-left: auto;
+  padding: 0;
+  color: var(--colour-text-muted);
+  border-color: transparent;
+}
+
+.app .theme-toggle:hover {
+  color: var(--colour-text);
+}
+
+.theme-toggle__icon {
+  width: 1rem;
+  height: 1rem;
+}
+
+@media (width >= 48em) {
+  .app__header {
+    gap: var(--space-2) var(--space-4);
+    /* Lines the content up with the main column's once the window is wider
+       than it (100rem, padded by --space-4). */
+    padding-inline: max(var(--space-4), (100% - 100rem) / 2 + var(--space-4));
+  }
+
+  .app__tagline {
+    display: block;
+  }
+
+  .app__picker {
+    margin-left: 0;
+  }
+
+  .app .picker__button {
+    padding-inline: var(--space-3);
+  }
+
+  .app__links {
+    gap: var(--space-1) var(--space-4);
+    margin-left: auto;
+  }
+
+  .app .theme-toggle {
+    margin-left: 0;
+  }
+}
+
+/* The tagline on a row of its own, below the others. */
+@media (48em <= width < 80em) {
+  .app__tagline {
+    order: 1;
+    flex-basis: 100%;
+  }
+}
+
+/* All on one row, the tagline right after the brand. */
+@media (width >= 80em) {
+  .app__header {
+    flex-wrap: nowrap;
+    min-height: 3.25rem;
+  }
+
+  .app__tagline {
+    padding-left: var(--space-4);
+    border-left: 1px solid var(--colour-border);
+  }
+
+  .app__picker {
+    margin-left: var(--space-2);
+  }
+}
+
+/* Grid */
+.app__main {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas:
+    "intro"
+    "controls"
+    "diagram"
+    "choices"
+    "stats"
+    "events"
+    "metrics";
+  gap: var(--space-3);
+  max-width: 100rem;
+  margin: 0 auto;
+  padding: var(--space-3);
+}
+
+.app__main > * {
+  min-width: 0;
+}
+
+.app__intro {
+  grid-area: intro;
+}
+
+.app__controls {
+  grid-area: controls;
+}
+
+.app__diagram {
+  grid-area: diagram;
+}
+
+.app__choices {
+  grid-area: choices;
+}
+
+.app__main > .stat-tiles {
+  grid-area: stats;
+}
+
+.app__events {
+  grid-area: events;
+}
+
+.app__metrics {
+  grid-area: metrics;
+}
+
+@media (width >= 48em) {
+  .app__main {
+    padding: var(--space-4);
+  }
+}
+
+/* The diagram at full width; the choices beside the event log below it. */
+@media (width >= 64em) {
+  .app__main {
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+    grid-template-areas:
+      "intro intro"
+      "controls controls"
+      "diagram diagram"
+      "choices events"
+      "stats stats"
+      "metrics metrics";
+  }
+
+  /* The log scrolls inside its panel, below its heading. */
+  .app__events {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .app__events .event-log {
+    flex: 1 1 auto;
+    min-height: 0;
+    max-height: none;
+  }
+}
+
+/* Beside the choices, the log has no height of its own (contain: size): it
+   stretches to the choices' height. */
+@media (64em <= width < 80em) {
+  .app__events {
+    contain: size;
+  }
+}
+
+/* The choices in a sticky rail beside the diagram, tiles, log and graphs. */
+@media (width >= 80em) {
+  .app__main {
+    grid-template-columns: minmax(0, 1fr) clamp(17rem, 100% - 60rem, 22.5rem);
+    grid-template-areas:
+      "intro intro"
+      "controls controls"
+      "diagram choices"
+      "stats choices"
+      "events choices"
+      "metrics choices";
+  }
+
+  /* At most one window tall, below a gap as wide as the grid's; it scrolls
+     inside, with its heading kept in view. scroll-padding keeps a focused
+     button clear of the heading (about 2.3rem tall) and of the fade below. */
+  .app__choices {
+    position: sticky;
+    top: var(--space-3);
+    align-self: start;
+    max-height: calc(100vh - 2 * var(--space-3));
+    overflow-y: auto;
+    padding-top: 0;
+    scroll-padding-top: 2.5rem;
+    scroll-padding-bottom: var(--space-5);
+  }
+
+  .app__choices > h2 {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    margin: 0;
+    padding: var(--space-3) 0 var(--space-2);
+    background: var(--colour-surface);
+  }
+
+  /* A fade at the rail's bottom edge while there is more below. It sticks
+     there over the content; scrolled to the end, it sits in the empty room
+     after the last line, where it does not show. */
+  .app__choices::after {
+    content: "";
+    position: sticky;
+    bottom: calc(-1 * var(--space-3));
+    display: block;
+    height: var(--space-5);
+    margin-bottom: calc(-1 * var(--space-3));
+    background: linear-gradient(transparent, var(--colour-surface));
+    pointer-events: none;
+  }
+
+  /* A fixed height, whatever the number of events: the log scrolls inside. */
+  .app__events {
+    height: 8rem;
+  }
+
+  .architecture-diagram {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    min-height: 15rem;
+  }
+}
+
+/* Scenario intro: a slim band. From 64em the title has a column of its own,
+   with the body (summary, what to watch, "Read more" and the accuracy line)
+   beside it. */
+.app__intro {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px var(--space-5);
+  padding: var(--space-3) var(--space-4);
+  line-height: 1.45;
+}
+
+.app__intro > .intro__title {
+  margin: 0;
+  font-size: var(--font-size-md);
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.intro__body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.intro__summary,
+.intro__watch,
+.intro__text {
+  margin: 0;
+  font-size: var(--font-size-sm);
+  overflow-wrap: break-word;
+}
+
+.intro__summary {
+  color: var(--colour-text-muted);
+}
+
+.intro__more {
+  font-size: var(--font-size-sm);
+}
+
+.intro__more[open] {
+  margin-bottom: var(--space-2);
+}
+
+.intro__toggle {
+  width: fit-content;
+  font-size: var(--font-size-xs);
+  font-weight: 500;
+  color: var(--colour-accent);
+  border-radius: 2px;
+  cursor: pointer;
+}
+
+.intro__toggle:hover {
+  color: var(--colour-accent-hover);
+}
+
+.intro__text {
+  max-width: 90ch;
+  margin-top: var(--space-2);
+}
+
+.intro__accuracy {
+  margin: 0;
+  font-size: var(--font-size-xs);
+  color: var(--colour-text-muted);
+}
+
+.intro__accuracy a {
+  color: var(--colour-accent);
+}
+
+.intro__accuracy a:hover {
+  color: var(--colour-accent-hover);
+}
+
+@media (width >= 64em) {
+  .app__intro {
+    grid-template-columns: max-content minmax(0, 1fr);
+  }
+}
+
+/* Playback toolbar: one slim row from 64em (see below); on narrower screens
+   the groups wrap. */
+.app__controls {
+  padding: var(--space-2) var(--space-3);
+}
+
 .controls {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-3) var(--space-4);
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
 }
 
 .controls__group {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-2);
+  gap: var(--space-1);
 }
 
-/* The speeds as one segmented control, always on one row, so the first and
-   last segments keep their rounded outer corners. */
-.controls__group--speed {
+.controls__group.segmented {
   flex-wrap: nowrap;
   gap: 0;
 }
 
+.app .controls__play {
+  min-width: 4.5rem;
+}
+
 .app .controls__speed {
-  min-width: 2.75rem;
-  border-radius: 0;
+  min-width: 2.5rem;
+  padding-inline: var(--space-2);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-xs);
   font-variant-numeric: tabular-nums;
 }
 
-.app .controls__speed + .controls__speed {
-  margin-left: -1px;
-}
-
-.app .controls__speed:first-child {
-  border-radius: var(--radius-sm) 0 0 var(--radius-sm);
-}
-
-.app .controls__speed:last-child {
-  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
-}
-
-/* Keeps the selected and focused segment's border and ring above its neighbours. */
-.app .controls__speed[aria-pressed="true"],
-.app .controls__speed:focus-visible {
-  position: relative;
-  z-index: 1;
-}
-
-.controls__status,
-.controls__finished,
-.controls__error {
-  margin: var(--space-3) 0 0;
-  font-size: var(--font-size-sm);
+/* The tick progress: the count above a thin bar. Takes the room left on the
+   row; on a phone that is too little, so it gets a row of its own. */
+.controls__progress {
+  display: flex;
+  flex: 1 1 14rem;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
 }
 
 .controls__status {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: var(--font-size-2xs);
   font-variant-numeric: tabular-nums;
+  line-height: 1.4;
 }
 
-.controls__compressed {
-  color: var(--colour-text-muted);
+/* The current tick, right-aligned in a box as wide as the last tick (its
+   width is set in Controls.tsx), so the line keeps its width as the count
+   grows and never rewraps during a run. */
+.controls__tick {
+  display: inline-block;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.controls__bar {
+  height: 4px;
+  overflow: hidden;
+  background: var(--colour-border);
+  border-radius: 2px;
+}
+
+.controls__bar-fill {
+  height: 100%;
+  background: var(--colour-accent);
 }
 
 .controls__finished {
-  font-weight: 600;
-}
-
-/* Kept in the page (not display: none) so screen readers track the live region. */
-.controls__finished:empty {
   margin: 0;
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+  white-space: nowrap;
 }
 
-/* The same red as an overloaded node. */
 .controls__error {
+  margin: var(--space-2) 0 0;
   padding: var(--space-2) var(--space-3);
+  font-size: var(--font-size-sm);
   color: var(--colour-overloaded);
   background: var(--colour-overloaded-surface);
   border: 1px solid var(--colour-overloaded);
@@ -426,10 +688,122 @@ body {
   overflow-wrap: anywhere;
 }
 
+/* One row from 64em, so the toolbar's height never changes during a run.
+   The progress shrinks to make room for "Finished" and "Show run summary"
+   at the end; at 1024 px it keeps about 270 px, well over the 20 characters
+   of "300 of 300 ticks run". */
+@media (width >= 64em) {
+  .controls,
+  .controls__group {
+    flex-wrap: nowrap;
+  }
+}
+
+/* Diagram panel */
+.app__diagram {
+  padding: var(--space-3) var(--space-2) var(--space-2);
+  overflow-x: auto;
+}
+
+.app__diagram > h2 {
+  padding-inline: var(--space-1);
+}
+
+/* Choices: one card per choice; in the desktop rail, rows with dividers. */
+.choices {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+@media (width >= 48em) {
+  .choices {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  }
+}
+
+.choices__item {
+  min-width: 0;
+  padding: var(--space-2) var(--space-3) var(--space-3);
+  background: var(--colour-background);
+  border: 1px solid var(--colour-border);
+  border-radius: var(--radius-sm);
+}
+
+.app .choices__button {
+  font-weight: 600;
+  text-align: left;
+  color: var(--colour-accent);
+  border-color: var(--colour-accent);
+}
+
+.app .choices__button:hover:not(:disabled):not([aria-disabled="true"]) {
+  color: var(--colour-accent-text);
+  background: var(--colour-accent);
+  border-color: var(--colour-accent);
+}
+
+.choices__description,
+.choices__status {
+  margin: var(--space-2) 0 0;
+  font-size: var(--font-size-xs);
+  line-height: 1.45;
+  overflow-wrap: break-word;
+}
+
+.choices__description {
+  color: var(--colour-text-muted);
+}
+
+.choices__status {
+  font-weight: 600;
+}
+
+.choices__subheading {
+  margin: var(--space-4) 0 var(--space-1);
+}
+
+.choices__list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--font-size-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.choices__empty {
+  margin: 0;
+  font-size: var(--font-size-sm);
+  color: var(--colour-text-muted);
+}
+
+/* In the rail: rows with dividers, not cards inside the panel, and buttons
+   as wide as the rail. */
+@media (width >= 80em) {
+  .choices {
+    gap: 0;
+  }
+
+  .choices__item {
+    padding: var(--space-3) 0;
+    background: none;
+    border: 0;
+    border-top: 1px solid var(--colour-border);
+    border-radius: 0;
+  }
+
+  .app .choices__button {
+    width: 100%;
+  }
+}
+
 /* Event log. The panel is a size container, so each entry's layout follows
    the log's own width, not the window's: in a narrow log (phones, the
-   desktop's narrow column) the tick and kind sit on one line with the text
-   below it at the full width; in a wide one all three share a line. */
+   column beside the choices) the tick and kind sit on one line with the
+   text below it at the full width; in a wide one all three share a line. */
 .app__events {
   container: event-log / inline-size;
 }
@@ -445,14 +819,19 @@ body {
 .event-log__entry {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);
-  gap: 0 var(--space-2);
-  padding: var(--space-2) 0;
+  gap: 0 var(--space-3);
+  padding: var(--space-1) 0;
   border-bottom: 1px solid var(--colour-border);
   font-size: var(--font-size-sm);
 }
 
+.event-log__entry:last-child {
+  border-bottom: 0;
+}
+
 .event-log__text {
   grid-column: 1 / -1;
+  overflow-wrap: anywhere;
 }
 
 @container event-log (min-width: 26rem) {
@@ -467,21 +846,18 @@ body {
   }
 }
 
-.event-log__entry:last-child {
-  border-bottom: 0;
-}
-
 .event-log__tick {
   font-family: var(--font-mono);
-  font-size: var(--font-size-xs);
-  line-height: 1.6;
+  font-size: var(--font-size-2xs);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.75;
   color: var(--colour-text-muted);
   white-space: nowrap;
 }
 
+/* The kind is a .caps-label, on the line height of the entry's text. */
 .event-log__kind {
-  font-weight: 600;
-  text-transform: capitalize;
+  line-height: 1.75;
 }
 
 .event-log__entry--incident .event-log__kind {
@@ -496,326 +872,15 @@ body {
   color: var(--colour-degraded);
 }
 
-.event-log__text {
-  overflow-wrap: anywhere;
-}
-
 .event-log__empty {
   margin: 0;
   font-size: var(--font-size-sm);
   color: var(--colour-text-muted);
 }
 
-/* Scenario intro */
-.intro__text {
-  max-width: 70ch;
-  margin: 0 0 var(--space-2);
-  overflow-wrap: break-word;
-}
-
-.intro__accuracy {
-  margin: var(--space-3) 0 0;
-  padding-top: var(--space-3);
-  border-top: 1px solid var(--colour-border);
-  font-size: var(--font-size-sm);
-  color: var(--colour-text-muted);
-}
-
-.intro__accuracy a {
-  color: var(--colour-accent);
-}
-
-/* Choices: one card per choice. */
-.choices {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-3);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-@media (min-width: 768px) {
-  .choices {
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+/* The buttons' colour fades are the only motion on the page. */
+@media (prefers-reduced-motion: reduce) {
+  .app button {
+    transition: none;
   }
-}
-
-.choices__item {
-  min-width: 0;
-  padding: var(--space-3);
-  background: var(--colour-background);
-  border: 1px solid var(--colour-border);
-  border-radius: var(--radius-sm);
-}
-
-.app .choices__button {
-  font-weight: 600;
-  color: var(--colour-accent);
-  border-color: var(--colour-accent);
-}
-
-.app .choices__button:hover:not(:disabled):not([aria-disabled="true"]) {
-  color: var(--colour-accent-text);
-  background: var(--colour-accent);
-  border-color: var(--colour-accent);
-}
-
-.choices__description,
-.choices__status {
-  margin: var(--space-2) 0 0;
-  font-size: var(--font-size-sm);
-  overflow-wrap: break-word;
-}
-
-.choices__description {
-  color: var(--colour-text-muted);
-}
-
-.choices__status {
-  font-weight: 600;
-}
-
-.choices__subheading {
-  margin: var(--space-4) 0 var(--space-1);
-  font-size: var(--font-size-sm);
-  font-weight: 600;
-}
-
-.choices__list {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  font-size: var(--font-size-sm);
-  font-variant-numeric: tabular-nums;
-}
-
-.choices__hint,
-.choices__empty {
-  margin: var(--space-1) 0 0;
-  font-size: var(--font-size-sm);
-  color: var(--colour-text-muted);
-}
-
-.choices__empty {
-  margin: 0;
-}
-
-/* Show run summary: below the finished message, while the run is finished. */
-.app .controls__summary {
-  margin-top: var(--space-2);
-}
-
-/* Run summary (debrief). A modal <dialog>, so it sits above the page and the
-   layout behind it does not move. Both run columns share one neutral style:
-   nothing in the colours or alignment ranks one run above the other. */
-.debrief {
-  width: min(40rem, calc(100% - 2 * var(--space-4)));
-  max-height: calc(100% - 2 * var(--space-4));
-  padding: var(--space-4);
-  overflow-y: auto;
-  color: var(--colour-text);
-  background: var(--colour-surface);
-  border: 1px solid var(--colour-border);
-  border-radius: var(--radius);
-  box-shadow: var(--shadow-panel);
-}
-
-@media (min-width: 768px) {
-  .debrief {
-    padding: var(--space-5);
-  }
-}
-
-.debrief::backdrop {
-  background: var(--overlay-backdrop);
-}
-
-.debrief__header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-4);
-  margin-bottom: var(--space-3);
-}
-
-.debrief__header h2 {
-  margin: 0;
-  font-size: var(--font-size-md);
-  font-weight: 600;
-  line-height: 1.3;
-}
-
-.debrief__intro,
-.debrief__definitions,
-.debrief__empty,
-.debrief__accuracy {
-  margin: 0 0 var(--space-3);
-}
-
-.debrief__definitions,
-.debrief__accuracy {
-  font-size: var(--font-size-sm);
-  color: var(--colour-text-muted);
-}
-
-.debrief__accuracy {
-  margin: var(--space-4) 0 0;
-  padding-top: var(--space-3);
-  border-top: 1px solid var(--colour-border);
-}
-
-.debrief__accuracy a {
-  color: var(--colour-accent);
-}
-
-/* The table scrolls sideways inside the dialog on a very narrow screen. */
-.debrief__table-wrap {
-  margin-bottom: var(--space-3);
-  overflow-x: auto;
-}
-
-.debrief__table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: var(--font-size-sm);
-}
-
-.debrief__table th,
-.debrief__table td {
-  padding: var(--space-2) var(--space-3);
-  text-align: left;
-  border-bottom: 1px solid var(--colour-border);
-}
-
-.debrief__table th[scope="col"] {
-  font-weight: 600;
-  white-space: nowrap;
-}
-
-.debrief__table th[scope="row"] {
-  padding-left: 0;
-  font-weight: 500;
-}
-
-.debrief__table td {
-  font-variant-numeric: tabular-nums;
-}
-
-.debrief__subheading {
-  margin: var(--space-4) 0 var(--space-2);
-  font-size: var(--font-size-base);
-  font-weight: 600;
-}
-
-.debrief__choices {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.debrief__choice + .debrief__choice {
-  margin-top: var(--space-3);
-}
-
-.debrief__choice-label {
-  margin: 0;
-  font-weight: 500;
-}
-
-.debrief__notes {
-  margin: var(--space-1) 0 0;
-  padding-left: var(--space-5);
-  font-size: var(--font-size-sm);
-}
-
-/* Assumptions page (#assumptions): shown instead of the simulator. One
-   panel of reading text, kept to a readable line length; on a phone it
-   takes the full width and long words wrap instead of widening the page. */
-.assumptions {
-  max-width: 48rem;
-  padding: var(--space-4);
-  background: var(--colour-surface);
-  border: 1px solid var(--colour-border);
-  border-radius: var(--radius);
-  box-shadow: var(--shadow-panel);
-  overflow-wrap: break-word;
-}
-
-@media (min-width: 768px) {
-  .assumptions {
-    padding: var(--space-6);
-  }
-}
-
-.assumptions__back {
-  display: inline-block;
-  font-size: var(--font-size-sm);
-  font-weight: 500;
-  color: var(--colour-accent);
-  border-radius: 2px;
-}
-
-.assumptions__back:hover,
-.intro__accuracy a:hover,
-.debrief__accuracy a:hover {
-  color: var(--colour-accent-hover);
-}
-
-.assumptions__title {
-  margin: var(--space-4) 0 var(--space-2);
-  font-size: var(--font-size-lg);
-  font-weight: 700;
-  line-height: 1.25;
-}
-
-/* The heading takes focus when the page opens; a focus ring there would
-   look like a control, and the heading is not one. */
-.assumptions__title:focus {
-  outline: none;
-}
-
-.assumptions__intro {
-  max-width: 70ch;
-  margin: 0 0 var(--space-5);
-  color: var(--colour-text-muted);
-}
-
-.assumptions__section {
-  margin-top: var(--space-5);
-  padding-top: var(--space-4);
-  border-top: 1px solid var(--colour-border);
-}
-
-.assumptions__section h3 {
-  margin: 0 0 var(--space-3);
-  font-size: var(--font-size-md);
-  font-weight: 600;
-  line-height: 1.3;
-}
-
-.assumptions__list {
-  max-width: 70ch;
-  margin: 0;
-}
-
-.assumptions__entry + .assumptions__entry {
-  margin-top: var(--space-4);
-}
-
-.assumptions__entry dt {
-  font-weight: 600;
-}
-
-.assumptions__entry dd {
-  margin: var(--space-1) 0 0;
-}
-
-.assumptions__source {
-  font-size: var(--font-size-sm);
-  color: var(--colour-text-muted);
-}
-
-.assumptions__back--end {
-  margin-top: var(--space-5);
 }

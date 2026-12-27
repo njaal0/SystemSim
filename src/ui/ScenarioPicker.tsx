@@ -1,6 +1,13 @@
-// The scenario picker: one button per built-in scenario, with its summary.
-// Picking another scenario loads it at tick 0. Picking the one already loaded
-// does nothing, so a stray click cannot wipe the run; Reset restarts it.
+// The scenario picker: a compact segmented control in the top bar, one
+// button per built-in scenario. Picking another scenario loads it at tick 0.
+// Picking the one already loaded does nothing, so a stray click cannot wipe
+// the run; Reset restarts it.
+//
+// Each button is described by its scenario's one-line summary, so a screen
+// reader hears what a scenario is about before picking it. The summaries are
+// `hidden`: aria-describedby still reads hidden elements, and the loaded
+// scenario's summary is shown in the intro, so sighted visitors are not shown
+// it twice. The same text is the button's tooltip for mouse users.
 
 import type { ScenarioEntry } from "../scenarios/index.ts";
 
@@ -13,25 +20,28 @@ export interface ScenarioPickerProps {
 
 export function ScenarioPicker({ scenarios, currentId, onPick }: ScenarioPickerProps) {
   return (
-    <section className="app__panel app__picker" aria-labelledby="picker-heading">
-      <h2 id="picker-heading">Scenario</h2>
-      <ul className="picker">
+    <section className="app__picker" aria-labelledby="picker-heading">
+      <h2 id="picker-heading" className="visually-hidden">
+        Scenario
+      </h2>
+      <ul className="picker segmented" role="list">
         {scenarios.map((scenario) => {
           const summaryId = `scenario-summary-${scenario.id}`;
           return (
             <li key={scenario.id} className="picker__item">
               <button
                 type="button"
-                className="picker__button"
+                className="picker__button segmented__option"
                 aria-pressed={scenario.id === currentId}
                 aria-describedby={summaryId}
+                title={scenario.summary}
                 onClick={() => {
                   if (scenario.id !== currentId) onPick(scenario);
                 }}
               >
                 {scenario.title}
               </button>
-              <p id={summaryId} className="picker__summary">
+              <p id={summaryId} hidden>
                 {scenario.summary}
               </p>
             </li>

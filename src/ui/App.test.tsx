@@ -3,11 +3,12 @@ import type uPlot from "uplot";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { App } from "./App.tsx";
-import { LATENCY_TARGET_MS } from "../scenarios/index.ts";
+import { LATENCY_TARGET_MS, scenarios } from "../scenarios/index.ts";
 import { formatCount, formatHighestP99, formatMonthlyCost, formatTicksOverTarget } from "./debrief/format.ts";
 import { rankingWordsIn } from "./debrief/rankingWords.ts";
 import { summariseRun, type RunSummary } from "./debrief/summary.ts";
 import { TIMER_INTERVAL_MS } from "./playback/index.ts";
+import { currentStats, NO_VALUE } from "./stats/stats.ts";
 import { runScenario } from "./testRuns.ts";
 import { THEME_STORAGE_KEY, themes } from "./tokens.ts";
 import { ASSUMPTIONS_HASH } from "./view.ts";
@@ -90,8 +91,14 @@ function isDisabled(element: HTMLElement): boolean {
   return element.getAttribute("aria-disabled") === "true";
 }
 
-function ticksRun(run: number, total: number): string {
-  return `${String(run)} of ${String(total)} ticks run`;
+/**
+ * Matches the toolbar's status line when it reads e.g. "5 of 300 ticks run".
+ * A function, not a string: the current tick is in a span of its own (it has
+ * a fixed width), and a string only matches an element's own text.
+ */
+function ticksRun(run: number, total: number): (content: string, element: Element | null) => boolean {
+  const text = `${String(run)} of ${String(total)} ticks run`;
+  return (_, element) => element?.classList.contains("controls__status") === true && element.textContent === text;
 }
 
 function diagramNode(id: string): Element {
@@ -213,17 +220,19 @@ describe("App", () => {
     expect(screen.getByRole("heading", { level: 3, name: "End-to-end latency" })).toBeDefined();
   });
 
-  it("switching to Growing pains starts it at tick 0 and shows the compressed time", () => {
+  it("switching to Growing pains starts it at tick 0, and its intro gives the compressed time", () => {
     render(<App />);
     click("Step one tick", 5);
     expect(screen.getByText(ticksRun(5, 300))).toBeDefined();
 
     click("Growing pains");
 
-    expect(screen.getByText(new RegExp(ticksRun(0, 600)))).toBeDefined();
-    expect(screen.getByText(/600 ticks = about 6 months/)).toBeDefined();
+    expect(screen.getByText(ticksRun(0, 600))).toBeDefined();
+    // Under "Read more", and on the graphs' time axis (the next test), not in the toolbar.
+    const intro = screen.getByRole("region", { name: "About Growing pains" });
+    expect(within(intro).getByText(/600 ticks stand for about 6 months/)).toBeDefined();
     expect(button("Growing pains").getAttribute("aria-pressed")).toBe("true");
-    expect(within(eventLog()).getByText("No events yet.")).toBeDefined();
+    expect(within(eventLog()).getByText("Incidents and your choices appear here, newest first.")).toBeDefined();
   });
 
   it("passes a compressed-time axis label to the graphs for Growing pains", () => {
@@ -233,6 +242,19 @@ describe("App", () => {
     const lastChart = uPlotMock.constructor.mock.calls.at(-1) as unknown as [{ axes?: { label?: string }[] }];
     const labels = (lastChart[0].axes ?? []).map((axis) => axis.label);
     expect(labels).toContain("Ticks (600 = about 6 months)");
+  });
+
+  it("fills the toolbar's progress bar with the share of ticks run, hidden from screen readers", () => {
+    render(<App />);
+    const playback = screen.getByRole("region", { name: "Playback" });
+    const bar = playback.querySelector(".controls__bar");
+    const fill = () => playback.querySelector<HTMLElement>(".controls__bar-fill")?.style.width;
+    expect(bar?.getAttribute("aria-hidden")).toBe("true");
+    expect(fill()).toBe("0%");
+
+    click("Step one tick", 75);
+
+    expect(fill()).toBe("25%");
   });
 
   it("step advances one tick", () => {
@@ -292,7 +314,7 @@ describe("App", () => {
     click("Reset");
 
     expect(screen.getByText(ticksRun(0, 300))).toBeDefined();
-    expect(within(eventLog()).getByText("No events yet.")).toBeDefined();
+    expect(within(eventLog()).getByText("Incidents and your choices appear here, newest first.")).toBeDefined();
     expect(isDisabled(button("Reset"))).toBe(true);
   });
 
@@ -353,7 +375,7 @@ describe("App", () => {
     render(<App />);
     click("Step one tick", 300);
 
-    expect(screen.getByText("Finished — reset to run again")).toBeDefined();
+    expect(screen.getByText("Finished")).toBeDefined();
     expect(screen.getByText(ticksRun(300, 300))).toBeDefined();
     expect(isDisabled(button("Play"))).toBe(true);
     expect(isDisabled(button("Step one tick"))).toBe(true);
@@ -428,7 +450,7 @@ describe("App", () => {
 
     click("Step one tick", 300);
 
-    expect(status.textContent).toBe("Finished — reset to run again");
+    expect(status.textContent).toBe("Finished");
   });
 
   it("clicking the scenario that is already loaded keeps the run", () => {
@@ -442,6 +464,10 @@ describe("App", () => {
   });
 
   describe("intro", () => {
+    function introRegion(): HTMLElement {
+      return screen.getByRole("region", { name: /^About / });
+    }
+
     it("shows Cold cache's intro on start and Growing pains' after switching", () => {
       render(<App />);
 
@@ -461,6 +487,78 @@ describe("App", () => {
       expect(intro().textContent).not.toMatch(/tick 60/);
       expect(within(intro()).getByText(/^Watch the database’s utilisation/).textContent).toMatch(/^What to watch: /);
     });
+
+    it("shows the summary, what to watch and the accuracy line, with the rest collapsed under Read more", () => {
+      render(<App />);
+      const coldCache = scenarios[0];
+      if (coldCache === undefined) throw new Error("no scenarios");
+
+      const details = introRegion().querySelector("details");
+      expect(details).not.toBeNull();
+      expect(details?.open).toBe(false);
+      expect(details?.querySelector("summary")?.textContent).toBe("Read more");
+      // The setting, what happens, more on what to watch and the time scale
+      // are inside the disclosure...
+      for (const part of [
+        coldCache.intro.setting,
+        coldCache.intro.whatHappens,
+        coldCache.intro.watchMore,
+        coldCache.intro.timeScale,
+      ]) {
+        expect(details?.textContent).toContain(part);
+      }
+      // ...and the summary, what to watch and the accuracy line with its link are not.
+      const outside = [
+        within(introRegion()).getByText(coldCache.summary),
+        within(introRegion()).getByText(/^What to watch:/).closest("p"),
+        within(introRegion()).getByText(coldCache.intro.accuracy),
+        within(introRegion()).getByRole("link", { name: "What the model leaves out" }),
+      ];
+      for (const element of outside) {
+        expect(element).not.toBeNull();
+        expect(details?.contains(element)).toBe(false);
+      }
+    });
+
+    it("opens Read more on a click on its summary", () => {
+      render(<App />);
+      const details = introRegion().querySelector("details");
+      const toggle = within(introRegion()).getByText("Read more");
+
+      fireEvent.click(toggle);
+
+      expect(details?.open).toBe(true);
+    });
+  });
+
+  it("describes each scenario button with its summary", () => {
+    render(<App />);
+
+    for (const scenario of scenarios) {
+      expect(button(scenario.title).getAttribute("aria-describedby")).not.toBeNull();
+      expect(screen.getByRole("button", { name: scenario.title, description: scenario.summary })).toBeDefined();
+    }
+  });
+
+  it("shows the latest tick in the stat tiles, against the latency target", () => {
+    render(<App />);
+    const tiles = () =>
+      [...screen.getByRole("region", { name: "Latest tick" }).querySelectorAll(".stat-tile")].map((tile) =>
+        [...tile.querySelectorAll("dt, dd")].map((cell) => cell.textContent),
+      );
+    const expected = (ticks: number) =>
+      currentStats(runScenario("cold-cache", ticks).metrics, LATENCY_TARGET_MS).map((tile) => [
+        tile.label,
+        tile.display === NO_VALUE ? tile.display : `${tile.display} ${tile.unit}`,
+        tile.detail,
+      ]);
+
+    expect(tiles()).toEqual(expected(0));
+
+    // After the cache crash at tick 60, p99 is over the target.
+    click("Step one tick", 75);
+    expect(tiles()).toEqual(expected(75));
+    expect(tiles()[0]?.[2]).toMatch(/over the 500 ms target/);
   });
 
   describe("choices", () => {
@@ -496,9 +594,10 @@ describe("App", () => {
 
       choose("Add a database index");
 
-      expect(screen.getByText(new RegExp(ticksRun(5, 600)))).toBeDefined();
+      expect(screen.getByText(ticksRun(5, 600))).toBeDefined();
       expect(choiceList("Pending")).toEqual(["Add a database index: applies at the next tick"]);
-      expect(within(choicesPanel()).getByText("Step or play to apply it.")).toBeDefined();
+      // The card says how to apply it, where the visitor clicked.
+      expect(within(choicesPanel()).getByText("Pending: step or play to apply it")).toBeDefined();
       // The live region announces one sentence, not the whole visible list.
       const status = within(choicesPanel()).getByRole("status");
       expect(status.textContent).toBe("Add a database index will apply at the next tick.");
@@ -507,7 +606,7 @@ describe("App", () => {
 
       click("Step one tick");
 
-      expect(screen.getByText(new RegExp(ticksRun(6, 600)))).toBeDefined();
+      expect(screen.getByText(ticksRun(6, 600))).toBeDefined();
       expect(logLines()).toEqual([
         "Tick 5 choice Add a database index",
         "Tick 5 note Every write must also update the index, so writes get slightly slower.",
@@ -515,7 +614,7 @@ describe("App", () => {
       ]);
       expect(choiceList("Choices made")).toEqual(["Tick 5: Add a database index"]);
       expect(choiceList("Pending")).toEqual([]);
-      expect(within(choicesPanel()).queryByText(/Step or play to apply/)).toBeNull();
+      expect(within(choicesPanel()).queryByText(/step or play to apply/)).toBeNull();
       // The choice is a marker line at its tick on every chart. The last four
       // charts are Growing pains'; the first four were Cold cache's.
       expect(uPlotMock.instances).toHaveLength(8);
@@ -577,7 +676,7 @@ describe("App", () => {
         "Add a cache: applies at the next tick",
       ]);
       expect(within(choicesPanel()).getByRole("status").textContent).toBe("Add a cache will apply at the next tick.");
-      expect(within(choicesPanel()).getByText("Step or play to apply them.")).toBeDefined();
+      expect(within(choicesPanel()).getAllByText("Pending: step or play to apply it")).toHaveLength(2);
     });
 
     it("can be made before the first tick, and applies on the first step", () => {
@@ -586,7 +685,7 @@ describe("App", () => {
 
       choose("Add a cache");
       expect(choiceList("Pending")).toEqual(["Add a cache: applies at the next tick"]);
-      expect(screen.getByText(new RegExp(ticksRun(0, 600)))).toBeDefined();
+      expect(screen.getByText(ticksRun(0, 600))).toBeDefined();
 
       click("Step one tick");
 
@@ -672,19 +771,21 @@ describe("App", () => {
         act(() => {
           vi.advanceTimersByTime(TIMER_INTERVAL_MS);
         });
-        expect(screen.getByText(new RegExp(ticksRun(1, 600)))).toBeDefined();
+        expect(screen.getByText(ticksRun(1, 600))).toBeDefined();
 
         choose("Add a cache");
 
-        expect(screen.getByText(new RegExp(ticksRun(1, 600)))).toBeDefined();
+        expect(screen.getByText(ticksRun(1, 600))).toBeDefined();
         expect(choiceList("Pending")).toEqual(["Add a cache: applies at the next tick"]);
-        expect(within(choicesPanel()).queryByText(/Step or play to apply/)).toBeNull();
+        // Playing applies it by itself, so the card says only "Pending".
+        expect(within(choicesPanel()).getByRole("button", { name: "Add a cache", description: /Pending$/ })).toBeDefined();
+        expect(within(choicesPanel()).queryByText(/step or play to apply/)).toBeNull();
 
         act(() => {
           vi.advanceTimersByTime(TIMER_INTERVAL_MS);
         });
 
-        expect(screen.getByText(new RegExp(ticksRun(2, 600)))).toBeDefined();
+        expect(screen.getByText(ticksRun(2, 600))).toBeDefined();
         expect(choiceList("Choices made")).toEqual(["Tick 1: Add a cache"]);
         expect(choiceList("Pending")).toEqual([]);
       });
@@ -705,7 +806,7 @@ describe("App", () => {
       expect(isOverloadedNode("db")).toBe(true);
 
       click("Step one tick", 70);
-      expect(screen.getByText(new RegExp(ticksRun(200, 600)))).toBeDefined();
+      expect(screen.getByText(ticksRun(200, 600))).toBeDefined();
       expect(isOverloadedNode("db")).toBe(true);
       expect(choiceList("Choices made")).toEqual([]);
     });
@@ -733,7 +834,7 @@ describe("App", () => {
       for (const until of [130, 160, 200]) {
         click("Step one tick", until - tick);
         tick = until;
-        expect(screen.getByText(new RegExp(ticksRun(until, 600)))).toBeDefined();
+        expect(screen.getByText(ticksRun(until, 600))).toBeDefined();
         expect(isOverloadedNode("db")).toBe(false);
       }
       expect(choiceList("Choices made")).toEqual(["Tick 20: Add a cache"]);
@@ -750,12 +851,12 @@ describe("App", () => {
 
       choose("Add a cache");
       click("Step one tick", 11);
-      expect(screen.getByText(new RegExp(ticksRun(211, 600)))).toBeDefined();
+      expect(screen.getByText(ticksRun(211, 600))).toBeDefined();
       expect(isOverloadedNode("db")).toBe(true);
 
       click("Step one tick", 60);
 
-      expect(screen.getByText(new RegExp(ticksRun(271, 600)))).toBeDefined();
+      expect(screen.getByText(ticksRun(271, 600))).toBeDefined();
       expect(choiceList("Choices made")).toEqual(["Tick 200: Add a cache"]);
       expect(isOverloadedNode("db")).toBe(false);
     });
@@ -950,7 +1051,7 @@ describe("App", () => {
       act(() => {
         vi.advanceTimersByTime(TIMER_INTERVAL_MS * 40);
       });
-      expect(screen.getByText("Finished — reset to run again")).toBeDefined();
+      expect(screen.getByText("Finished")).toBeDefined();
     }
 
     /** Steps to tick 30, adds a read replica, and plays to the end. */

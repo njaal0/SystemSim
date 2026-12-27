@@ -1,15 +1,17 @@
-/* One column on phones, two from 768 px. min-width: 0 lets the grid items
+/* The graphs: one card each, matching the stat tiles, in one column on
+   phones and two from 48em (768 px at the default font size; in em, like
+   the shell's breakpoints in App.css). min-width: 0 lets the grid items
    shrink below the canvas width, so nothing overflows sideways. Colours
    come from the design tokens (tokens.css); the lines themselves from
    colours.ts, which reads the same palette. */
 .metrics-charts {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-5) var(--space-6);
+  gap: var(--space-3);
   color: var(--colour-text);
 }
 
-@media (min-width: 768px) {
+@media (width >= 48em) {
   .metrics-charts {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -35,6 +37,11 @@
 .metrics-charts__chart {
   min-width: 0;
   margin: 0;
+  padding: var(--space-3);
+  background: var(--colour-surface);
+  border: 1px solid var(--colour-border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-panel);
 }
 
 .metrics-charts__chart h3 {
@@ -44,12 +51,29 @@
 }
 
 .metrics-charts__chart figcaption {
-  margin-top: var(--space-1);
+  margin-top: var(--space-2);
   font-size: var(--font-size-xs);
+  line-height: 1.45;
   color: var(--colour-text-muted);
 }
 
 .uplot-chart {
   width: 100%;
   overflow: hidden;
+}
+
+/* uPlot's legend under each graph: small, with monospaced values. */
+.metrics-charts .u-legend {
+  font-size: var(--font-size-xs);
+  color: var(--colour-text-muted);
+}
+
+.metrics-charts .u-legend .u-label {
+  font-weight: 500;
+}
+
+.metrics-charts .u-legend .u-value {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--colour-text);
 }
