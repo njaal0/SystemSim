@@ -29,4 +29,23 @@ describe("EventLog", () => {
 
     expect(container.querySelector('[aria-live="polite"]')?.textContent).toBe("Tick 70, choice: Add a cache");
   });
+
+  it("says when an incident changed nothing, in the list and when announced", () => {
+    const { container } = render(
+      <EventLog
+        events={[
+          { tick: 61, kind: "choice", text: "Restart the cache" },
+          { tick: 120, kind: "incident", text: "The cache server is back, but empty", noEffect: true },
+        ]}
+      />,
+    );
+
+    const items = within(screen.getByRole("list")).getAllByRole("listitem");
+    expect(items[0]?.textContent).toBe(
+      'Tick 120incident"The cache server is back, but empty" changed nothing: it had already happened',
+    );
+    expect(container.querySelector('[aria-live="polite"]')?.textContent).toBe(
+      'Tick 120, incident: "The cache server is back, but empty" changed nothing: it had already happened',
+    );
+  });
 });

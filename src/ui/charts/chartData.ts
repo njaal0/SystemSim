@@ -91,11 +91,15 @@ export function costData(history: readonly TickMetrics[]): ChartData {
   return [ticks(history), history.map((metrics) => metrics.monthlyCostUsd)];
 }
 
-/** The incidents and choices in the history, with the tick they happened at. */
+/**
+ * The incidents and choices in the history, with the tick they happened at.
+ * An incident that changed nothing is left out: it is only in the event log.
+ */
 export function markersFrom(history: readonly TickMetrics[]): ChartMarker[] {
   const markers: ChartMarker[] = [];
   for (const metrics of history) {
     for (const event of metrics.events) {
+      if (event.noEffect === true) continue;
       if (event.kind === "incident" || event.kind === "choice") {
         markers.push({ tick: metrics.tick, kind: event.kind, text: event.text });
       }

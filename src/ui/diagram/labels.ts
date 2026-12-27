@@ -5,12 +5,20 @@ import type { SimState } from "../../engine";
 import { formatRate } from "../format.ts";
 
 export type NodeHealth = SimState["nodes"][number]["health"];
+export type EdgeClasses = SimState["edges"][number]["classes"];
 
 const TYPE_NAMES: Readonly<Record<string, string>> = {
   loadBalancer: "Load balancer",
   appServer: "App servers",
   cache: "Cache",
   database: "Database",
+  readReplica: "Read replica",
+};
+
+/** Plural names of the request classes, for edges that carry only some of them. */
+const CLASS_NAMES: Readonly<Record<string, string>> = {
+  read: "reads",
+  write: "writes",
 };
 
 /** Ids longer than this are cut short on the node; the full id is in its tooltip. */
@@ -47,6 +55,18 @@ export function healthLabel(health: NodeHealth): string {
 /** 0.853 → "85%", 1.3 → "130%". Not capped: above 100% means overloaded. */
 export function formatPercent(share: number): string {
   return `${Math.round(share * 100).toLocaleString("en-US")}%`;
+}
+
+/**
+ * "reads only" for an edge that carries only reads, or undefined for an edge
+ * that carries every class (no `classes`, or all of them listed). Unknown
+ * class names are shown as they are.
+ */
+export function edgeClassesLabel(classes: EdgeClasses): string | undefined {
+  if (classes === undefined || classes.length === 0) return undefined;
+  if (Object.keys(CLASS_NAMES).every((name) => (classes as readonly string[]).includes(name))) return undefined;
+  const names = classes.map((name) => CLASS_NAMES[name] ?? name);
+  return `${names.join(" and ")} only`;
 }
 
 /** "565 retries" for the retry part of an edge's traffic. */

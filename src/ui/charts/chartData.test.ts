@@ -126,4 +126,17 @@ describe("markersFrom", () => {
 
     expect(markersFrom([noisy])).toEqual([]);
   });
+
+  it("leaves out an incident that changed nothing, but keeps one that did", () => {
+    const real = history[0]!;
+    const events: TickMetrics = {
+      ...real,
+      events: [
+        { kind: "incident", text: "The cache server is back, but empty", noEffect: true },
+        { kind: "incident", text: "The cache server crashes" },
+      ],
+    };
+
+    expect(markersFrom([events])).toEqual([{ tick: real.tick, kind: "incident", text: "The cache server crashes" }]);
+  });
 });

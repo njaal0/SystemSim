@@ -17,6 +17,8 @@
 // - Flow: an edge's stroke width grows with the rate it carries (first
 //   attempts plus retries), and its label gives both in requests per second,
 //   e.g. "1,000 rps + 565 retries", from the engine's per-edge metrics.
+// - Request classes: an edge that carries only some classes (a read
+//   replica's) is dashed, and says so above its flow label, e.g. "reads only".
 
 import { useId } from "react";
 
@@ -25,6 +27,7 @@ import "./ArchitectureDiagram.css";
 import { capacityText } from "./capacity.ts";
 import { SMALLEST_SHOWN_RATE, formatRps } from "../format.ts";
 import {
+  edgeClassesLabel,
   formatPercent,
   formatRetries,
   hasNoCapacity,
@@ -57,6 +60,8 @@ export interface ArchitectureDiagramProps {
 
 /** How far below an edge's first-attempts label its retries label sits, so the two clear the line between them. */
 const RETRIES_LABEL_OFFSET = 26;
+/** How far above an edge's first-attempts label its "reads only" line sits: one line of 13 px text. */
+const CLASSES_LABEL_OFFSET = 16;
 const TEXT_X = 10;
 /** The SVG is never drawn smaller than this share of its natural size, so 13 px text stays at 11 px or more. */
 const MIN_SCALE = 0.85;
@@ -115,12 +120,19 @@ export function ArchitectureDiagram({ state, metrics }: ArchitectureDiagramProps
 
   // The engine's flow on each edge this tick, by "from->to". Undefined before the first tick.
   const edgeFlows = new Map<string, EdgeMetrics>((metrics?.edges ?? []).map((flow) => [edgeKey(flow), flow]));
+  // "reads only" for an edge that carries only some request classes. The
+  // classes are in the state's edges; the metrics do not carry them.
+  const edgeClasses = new Map<string, string | undefined>(
+    state.edges.map((edge) => [edgeKey(edge), edgeClassesLabel(edge.classes)]),
+  );
 
   const description = [
     ...[...views.values()].map(describeNode),
     ...state.edges.map((edge) => {
       const flow = edgeFlows.get(edgeKey(edge));
-      return `${edge.from} sends to ${edge.to}${flow === undefined ? "" : `, ${describeFlow(flow)}`}.`;
+      const carries = edgeClasses.get(edgeKey(edge));
+      const sends = carries === undefined ? "sends" : `sends ${carries}`;
+      return `${edge.from} ${sends} to ${edge.to}${flow === undefined ? "" : `, ${describeFlow(flow)}`}.`;
     }),
   ].join(" ");
 
@@ -159,8 +171,10 @@ export function ArchitectureDiagram({ state, metrics }: ArchitectureDiagramProps
         {layout.edges.map((edge) => {
           const flow = edgeFlows.get(edgeKey(edge));
           const retries = flow !== undefined && hasVisibleRetries(flow);
+          const carries = edgeClasses.get(edgeKey(edge));
           const classes = ["diagram-edge"];
           if (edge.arcs) classes.push("diagram-edge--arc");
+          if (carries !== undefined) classes.push("diagram-edge--some-classes");
           return (
             <g key={edgeKey(edge)} className={classes.join(" ")} data-from={edge.from} data-to={edge.to}>
               <path
@@ -169,10 +183,22 @@ export function ArchitectureDiagram({ state, metrics }: ArchitectureDiagramProps
                 strokeWidth={edgeWidth(flow === undefined ? undefined : flow.firstAttemptRps + flow.retryRps)}
                 markerEnd={`url(#${arrowId})`}
               />
+              {carries !== undefined && !(edge.arcs && flow !== undefined) && (
+                // Above the flow label; on an arc with a flow, it leads the one-line label instead.
+                <text
+                  x={edge.labelX}
+                  y={edge.arcs ? edge.labelY : edge.labelY - CLASSES_LABEL_OFFSET}
+                  textAnchor="middle"
+                  className="diagram-edge__label diagram-edge__classes"
+                >
+                  {carries}
+                </text>
+              )}
               {flow !== undefined &&
                 (edge.arcs ? (
                   // Above an arc there is room for one line.
                   <text x={edge.labelX} y={edge.labelY} textAnchor="middle" className="diagram-edge__label">
+                    {carries !== undefined && `${carries}: `}
                     {formatRps(flow.firstAttemptRps)}
                     {retries && ` + ${formatRetries(flow.retryRps)}`}
                   </text>

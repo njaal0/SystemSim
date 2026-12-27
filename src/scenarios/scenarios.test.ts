@@ -95,15 +95,30 @@ describe("intro facts match the scenario files", () => {
     return config.servers;
   };
 
-  it("Cold cache: users, app servers and when the cache fails", () => {
+  it("Cold cache: users, app servers, and when the cache fails and comes back", () => {
     const text = introText("cold-cache");
-    const crash = coldCache.incidents[0];
-    if (crash === undefined) throw new Error("no incident");
+    const [crash, back] = coldCache.incidents;
+    if (crash === undefined || back === undefined) throw new Error("no incident");
 
     expect(text).toContain(users(coldCache.load.users.users));
     expect(text).toContain(`${NUMBER_WORDS[appServers(coldCache.architecture.nodes)] ?? "?"} app servers`);
     expect(text).toContain(`tick ${crash.atTick}`);
     expect(text).toContain(`${crash.atTick / ASSUMED_TICKS_PER_SECOND} seconds at normal speed`);
+    expect(text).toContain(`tick ${back.atTick} the cache comes back`);
+    expect(back.operations).toEqual([{ op: "setHealth", node: "cache", health: "up" }]);
+  });
+
+  it("Cold cache: names every choice the scenario offers, so none is singled out by leaving it out", () => {
+    const text = introText("cold-cache").toLowerCase();
+    const loaded = handle(null, { type: "load", scenario: coldCache }).events.find((event) => event.type === "loaded");
+    if (loaded?.type !== "loaded") throw new Error("Cold cache did not load");
+    // "Stop turning away browsing" only undoes "Turn away some browsing".
+    const offered = loaded.choices.filter((choice) => choice.id !== "stopShedding");
+
+    expect(offered.map((choice) => choice.id)).toEqual(
+      coldCache.availableChoices.filter((id) => id !== "stopShedding"),
+    );
+    for (const choice of offered) expect(text).toContain(choice.label.toLowerCase());
   });
 
   it("Growing pains: growth, app servers, read share and the time scale", () => {

@@ -19,6 +19,23 @@ describe("capacityText", () => {
     expect(labelOf({ type: "database", config: { cores: 64 }, state: {} })).toBe("64 cores");
   });
 
+  it("counts a read replica's cores like the database's", () => {
+    expect(labelOf({ type: "readReplica", config: { cores: 2 }, state: {} })).toBe("2 cores");
+    expect(labelOf({ type: "readReplica", config: { cores: 1 }, state: {} })).toBe("1 core");
+  });
+
+  it("shows a load balancer's shedding only while it turns reads away", () => {
+    const lb = (shedReadShare: unknown) => capacityText({ type: "loadBalancer", config: { latencyMs: 1, shedReadShare }, state: {} });
+    expect(lb(0.6)).toEqual({
+      label: "sheds 60% of reads",
+      description: "turns away 60% of reads at once; every write goes through",
+    });
+    // Never rounded to 0% or 100% unless it is exactly that.
+    expect(lb(0.001)?.label).toBe("sheds 1% of reads");
+    expect(lb(1)?.label).toBe("sheds 100% of reads");
+    for (const nothing of [0, undefined, -0.1, 1.5, "60%", Number.NaN]) expect(lb(nothing)).toBeUndefined();
+  });
+
   it("shows a dash for what a cache answers, and its warmth, before there are metrics", () => {
     const cache = (warmth: unknown) => labelOf({ type: "cache", config: { hitRate: 0.9 }, state: { warmth } });
     expect(cache(0.35)).toBe("answers –, 35% warm");
@@ -118,6 +135,12 @@ describe("capacityText", () => {
     for (const label of longest) expect(label?.length ?? 0).toBeLessThanOrEqual(21);
   });
 
+  it("keeps the longest shedding line short enough for the box", () => {
+    const longest = labelOf({ type: "loadBalancer", config: { shedReadShare: 1 }, state: {} });
+    expect(longest).toBe("sheds 100% of reads");
+    expect(longest?.length ?? 0).toBeLessThanOrEqual(21);
+  });
+
   it("shows nothing for a load balancer or an unknown type", () => {
     expect(labelOf({ type: "loadBalancer", config: { latencyMs: 1 }, state: {} })).toBeUndefined();
     expect(labelOf({ type: "queue", config: { servers: 4 }, state: {} })).toBeUndefined();
@@ -136,7 +159,7 @@ describe("capacityText", () => {
       { servers: Number.NaN, cores: Number.POSITIVE_INFINITY, hitRate: Number.NaN },
     ];
     for (const config of malformed) {
-      for (const type of ["appServer", "database", "cache"]) {
+      for (const type of ["appServer", "database", "readReplica", "cache", "loadBalancer"]) {
         expect(labelOf({ type, config, state: { warmth: 0.5 } })).toBeUndefined();
       }
     }

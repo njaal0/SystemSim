@@ -217,6 +217,93 @@ describe("ArchitectureDiagram", () => {
     expect(nodeElement(container, "cache").querySelectorAll(":scope > text")).toHaveLength(NODE_LINE_COUNT);
   });
 
+  it("shows a read replica as its own box, and its edge as reads only, in text and to screen readers", () => {
+    const { state, metrics } = runScenario("cold-cache", 2, [{ type: "choose", choiceId: "addReadReplica" }]);
+    const replica = state.nodes.find((node) => node.type === "readReplica");
+    if (replica === undefined) throw new Error("no replica added");
+    const { container } = render(<ArchitectureDiagram state={state} metrics={metrics} />);
+
+    const box = nodeElement(container, replica.id);
+    expect(box.querySelector(".diagram-node__type")?.textContent).toBe("Read replica");
+    expect(box.querySelector(".diagram-node__capacity")?.textContent).toBe("2 cores");
+
+    const toReplica = edgeElement(container, "cache", replica.id);
+    expect(toReplica.classList.contains("diagram-edge--some-classes")).toBe(true);
+    expect(toReplica.querySelector(".diagram-edge__classes")?.textContent).toBe("reads only");
+    expect(toReplica.textContent).toMatch(/^reads only[\d,.]+ rps/);
+    // The database's edge carries every class, so it says nothing extra.
+    const toDb = edgeElement(container, "cache", "db");
+    expect(toDb.classList.contains("diagram-edge--some-classes")).toBe(false);
+    expect(toDb.querySelector(".diagram-edge__classes")).toBeNull();
+
+    const descId = screen.getByRole("img", { name: "Architecture diagram" }).getAttribute("aria-describedby") ?? "";
+    const description = document.getElementById(descId)?.textContent ?? "";
+    expect(description).toMatch(new RegExp(`${replica.id}, Read replica: up, 2 cores, `));
+    expect(description).toMatch(new RegExp(`cache sends reads only to ${replica.id}, [\\d,.]+ rps\\.`));
+    expect(description).toMatch(/cache sends to db, [\d,.]+ rps/);
+  });
+
+  it("says reads only on such an edge before the first tick too", () => {
+    const { state } = runScenario("growing-pains", 1, [{ type: "choose", choiceId: "addReadReplica" }]);
+    const { container } = render(<ArchitectureDiagram state={state} />);
+    const replica = state.nodes.find((node) => node.type === "readReplica");
+    if (replica === undefined) throw new Error("no replica added");
+
+    expect(edgeElement(container, "app", replica.id).textContent).toBe("reads only");
+  });
+
+  it("keeps the reads only line at least one line of text above the edge's flow label", () => {
+    const { state, metrics } = runScenario("cold-cache", 2, [{ type: "choose", choiceId: "addReadReplica" }]);
+    const replica = state.nodes.find((node) => node.type === "readReplica");
+    if (replica === undefined) throw new Error("no replica added");
+    const { container } = render(<ArchitectureDiagram state={state} metrics={metrics} />);
+
+    const [classes, flow] = [...edgeElement(container, "cache", replica.id).querySelectorAll("text")];
+    // 13 px text: closer baselines than this would overlap.
+    expect(Number(flow?.getAttribute("y")) - Number(classes?.getAttribute("y"))).toBeGreaterThanOrEqual(13);
+  });
+
+  it("on an arc, where there is room for one line, says reads only once, in front of the flow", () => {
+    // No scenario draws such an arc, so add one: lb -> db skips two columns.
+    const { state, metrics } = coldCacheAt(2);
+    const arced: SimState = { ...state, edges: [...state.edges, { from: "lb", to: "db", classes: ["read"], retries: 0, retriesInFlight: [] }] };
+    const withFlow: TickMetrics = {
+      ...metrics,
+      edges: [...metrics.edges, { from: "lb", to: "db", firstAttemptRps: 500, retryRps: 0 }],
+    };
+
+    const after = render(<ArchitectureDiagram state={arced} metrics={withFlow} />);
+    const edge = edgeElement(after.container, "lb", "db");
+    expect(edge.classList.contains("diagram-edge--arc")).toBe(true);
+    expect([...edge.querySelectorAll("text")].map((text) => text.textContent)).toEqual(["reads only: 500 rps"]);
+    after.unmount();
+
+    const before = render(<ArchitectureDiagram state={arced} metrics={undefined} />);
+    expect(
+      [...edgeElement(before.container, "lb", "db").querySelectorAll("text")].map((text) => text.textContent),
+    ).toEqual(["reads only"]);
+  });
+
+  it("shows the load balancer turning reads away while it sheds, and nothing once it stops", () => {
+    const shedding = runScenario("cold-cache", 2, [{ type: "choose", choiceId: "shedBrowsing" }]);
+    const { container, unmount } = render(<ArchitectureDiagram state={shedding.state} metrics={shedding.metrics} />);
+
+    expect(nodeElement(container, "lb").querySelector(".diagram-node__capacity")?.textContent).toBe("sheds 60% of reads");
+    const descId = screen.getByRole("img", { name: "Architecture diagram" }).getAttribute("aria-describedby") ?? "";
+    expect(document.getElementById(descId)?.textContent).toContain(
+      "lb, Load balancer: up, turns away 60% of reads at once; every write goes through, ",
+    );
+    unmount();
+
+    // Turned off again by stopShedding, through the engine: no line, as before shedding.
+    const stopped = runScenario("cold-cache", 2, [
+      { type: "choose", choiceId: "shedBrowsing" },
+      { type: "choose", choiceId: "stopShedding" },
+    ]);
+    const after = render(<ArchitectureDiagram state={stopped.state} metrics={stopped.metrics} />);
+    expect(nodeElement(after.container, "lb").querySelector(".diagram-node__capacity")).toBeNull();
+  });
+
   it("falls back to the raw type for an unknown component type", () => {
     const { state } = runScenario("growing-pains");
     const renamed = { ...state, nodes: state.nodes.map((n) => (n.id === "db" ? { ...n, type: "queue" } : n)) };

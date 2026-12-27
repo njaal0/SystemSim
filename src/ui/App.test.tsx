@@ -711,4 +711,156 @@ describe("App", () => {
       expect(isOverloadedNode("db")).toBe(false);
     });
   });
+
+  // The Cold cache story, through the page. The cache crashes at tick 60
+  // and comes back by itself, empty, at tick 120. The first case is the
+  // baseline: without a choice, the database is overloaded during the
+  // outage. The same stories are checked headlessly, on end-to-end
+  // outcomes, in src/scenarios/scenarios.test.ts.
+  describe("Cold cache story", () => {
+    /** The diagram's edge element, or null if it is not drawn. */
+    function diagramEdge(from: string, to: string): Element | null {
+      return screen
+        .getByRole("img", { name: "Architecture diagram" })
+        .querySelector(`.diagram-edge[data-from="${from}"][data-to="${to}"]`);
+    }
+
+    /** "answers 12%, 35% warm" → 0.35, "cold" → 0, "warm" → 1. */
+    function cacheWarmthShown(): number {
+      const label = capacityLine("cache") ?? "";
+      if (label.endsWith(", cold")) return 0;
+      if (label.endsWith(", warm")) return 1;
+      const match = /, (\d+)% warm$/.exec(label);
+      if (match === null) throw new Error(`no warmth in ${label}`);
+      return Number(match[1]) / 100;
+    }
+
+    it("with no choice, the database is overloaded during the outage", () => {
+      render(<App />);
+      click("Step one tick", 60);
+      expect(isOverloadedNode("db")).toBe(false);
+
+      let tick = 60;
+      for (const until of [61, 90, 119]) {
+        click("Step one tick", until - tick);
+        tick = until;
+        expect(screen.getByText(ticksRun(until, 300))).toBeDefined();
+        expect(isOverloadedNode("db")).toBe(true);
+      }
+      expect(choiceList("Choices made")).toEqual([]);
+    });
+
+    it("restarting the cache brings it back cold, it warms up, and the cache's own return then changes nothing", () => {
+      render(<App />);
+      click("Step one tick", 61);
+      expect(capacityLine("cache")).toBe("answers 0%, cold");
+
+      choose("Restart the cache");
+      click("Step one tick");
+
+      expect(choiceList("Choices made")).toEqual(["Tick 61: Restart the cache"]);
+      expect(diagramNode("cache").querySelector(".diagram-node__health")?.textContent).toBe("up");
+      const justBack = cacheWarmthShown();
+      expect(justBack).toBeGreaterThan(0);
+      expect(justBack).toBeLessThan(0.05);
+      // An empty cache answers little, so the database stays overloaded for a while.
+      expect(isOverloadedNode("db")).toBe(true);
+
+      click("Step one tick", 30);
+      expect(cacheWarmthShown()).toBeGreaterThan(justBack + 0.2);
+      expect(cacheWarmthShown()).toBeLessThan(1);
+
+      click("Step one tick", 30);
+      expect(screen.getByText(ticksRun(122, 300))).toBeDefined();
+      expect(logLines().filter((line) => line.startsWith("Tick 120 "))).toEqual([
+        'Tick 120 incident "The cache server is back, but empty" changed nothing: it had already happened',
+      ]);
+    });
+
+    it("a restart queued just before the cache comes back by itself is rejected, with the engine's reason", () => {
+      render(<App />);
+      click("Step one tick", 120);
+      // The next tick is 120: the cache is still down and empty, so the choice is offered.
+      expect(isDisabled(choiceButton("Restart the cache"))).toBe(false);
+
+      choose("Restart the cache");
+      click("Step one tick");
+
+      // The incident comes first in the tick, so the cache is already back.
+      expect(logLines().filter((line) => line.startsWith("Tick 120 "))).toEqual([
+        "Tick 120 incident The cache server is back, but empty",
+        'Tick 120 rejected "Restart the cache" is not available right now',
+      ]);
+      expect(choiceList("Choices made")).toEqual([]);
+    });
+
+    it("turning away some browsing shows on the load balancer, keeps the database below 100%, and stopping clears it", () => {
+      render(<App />);
+      click("Step one tick", 61);
+      expect(capacityLine("lb")).toBeNull();
+
+      choose("Turn away some browsing");
+      click("Step one tick");
+
+      expect(capacityLine("lb")).toBe("sheds 60% of reads");
+      let tick = 62;
+      for (const until of [70, 90, 119]) {
+        click("Step one tick", until - tick);
+        tick = until;
+        expect(screen.getByText(ticksRun(until, 300))).toBeDefined();
+        expect(isOverloadedNode("db")).toBe(false);
+      }
+
+      choose("Stop turning away browsing");
+      click("Step one tick");
+
+      expect(capacityLine("lb")).toBeNull();
+      expect(choiceList("Choices made")).toEqual(["Tick 61: Turn away some browsing", "Tick 119: Stop turning away browsing"]);
+    });
+
+    it("adding a read replica draws a Read replica box, fed by an edge that carries reads only, but the database stays overloaded", () => {
+      render(<App />);
+      click("Step one tick", 61);
+      expect(hasDiagramNode("replica")).toBe(false);
+
+      choose("Add a read replica");
+      click("Step one tick");
+
+      expect(diagramNode("replica").querySelector(".diagram-node__type")?.textContent).toBe("Read replica");
+      expect(capacityLine("replica")).toBe("2 cores");
+      expect(diagramEdge("cache", "replica")?.querySelector(".diagram-edge__classes")?.textContent).toBe("reads only");
+      expect(diagramEdge("cache", "db")?.querySelector(".diagram-edge__classes")).toBeNull();
+      expect(choiceList("Choices made")).toEqual(["Tick 61: Add a read replica"]);
+
+      // A replica takes half the reads, not orders: the database still gets
+      // every order and the other half of the reads, so once its queue has
+      // settled it stays just over 100% (about 102%) for the rest of the outage.
+      let tick = 62;
+      for (const until of [70, 90, 119]) {
+        click("Step one tick", until - tick);
+        tick = until;
+        expect(screen.getByText(ticksRun(until, 300))).toBeDefined();
+        expect(isOverloadedNode("db")).toBe(true);
+      }
+    });
+
+    it("adding an app server at tick 61 leaves the database overloaded", () => {
+      render(<App />);
+      click("Step one tick", 61);
+      expect(isOverloadedNode("db")).toBe(true);
+
+      choose("Add an app server");
+      click("Step one tick");
+
+      expect(choiceList("Choices made")).toEqual(["Tick 61: Add an app server"]);
+      expect(capacityLine("app")).toBe("7 servers");
+      let tick = 62;
+      for (const until of [70, 90, 119]) {
+        click("Step one tick", until - tick);
+        tick = until;
+        expect(screen.getByText(ticksRun(until, 300))).toBeDefined();
+        expect(isOverloadedNode("db")).toBe(true);
+      }
+    });
+  });
 });

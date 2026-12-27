@@ -29,11 +29,13 @@ export interface CapacityText {
 
 /**
  * Both forms of a node's capacity line, or undefined when there is nothing
- * to show: a load balancer, an unknown type, or a config that is not as
- * expected.
+ * to show: a load balancer that turns nothing away, an unknown type, or a
+ * config that is not as expected.
  *
  * - App server: "4 servers" (or "1 server").
- * - Database: "2 cores" (or "1 core").
+ * - Database and read replica: "2 cores" (or "1 core").
+ * - Load balancer: only while it sheds load, e.g. "sheds 60% of reads"
+ *   ("turns away 60% of reads at once; every write goes through").
  * - Cache: the share of requests it answered itself last tick and its
  *   warmth, e.g. "answers 73%, warm" or "answers 31%, 35% warm". See
  *   `cacheAnsweredShare` for the measure; the Cold cache intro uses the same
@@ -49,12 +51,15 @@ export function capacityText(node: CapacityNode, metrics?: CapacityMetrics): Cap
       const servers = countField(node.config, "servers");
       return servers === undefined ? undefined : same(plural(servers, "server"));
     }
-    case "database": {
+    case "database":
+    case "readReplica": {
       const cores = countField(node.config, "cores");
       return cores === undefined ? undefined : same(plural(cores, "core"));
     }
     case "cache":
       return cacheText(node, metrics);
+    case "loadBalancer":
+      return sheddingText(node);
     default:
       return undefined;
   }
@@ -117,6 +122,21 @@ function cacheText(node: CapacityNode, metrics: CapacityMetrics): CapacityText |
   }
   const shown = formatShare(answered);
   return withWarmth(`answers ${shown}`, `answers ${shown} of requests`);
+}
+
+/**
+ * A load balancer's share of reads turned away (components/loadBalancer.ts),
+ * or nothing while it turns none away. The longest label, "sheds 100% of
+ * reads", fits in the box.
+ */
+function sheddingText(node: CapacityNode): CapacityText | undefined {
+  const shed = shareField(node.config, "shedReadShare");
+  if (shed === undefined || !(shed > 0)) return undefined;
+  const shown = formatShare(shed);
+  return {
+    label: `sheds ${shown} of reads`,
+    description: `turns away ${shown} of reads at once; every write goes through`,
+  };
 }
 
 function isHealth(value: unknown): value is NonNullable<CapacityNode["health"]> {

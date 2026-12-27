@@ -107,3 +107,9 @@
   fill: var(--diagram-overloaded);
   font-weight: 700;
 }
+
+/* An edge that carries only some request classes (a read replica's): dashed,
+   and its label says which, e.g. "reads only". */
+.diagram-edge--some-classes path {
+  stroke-dasharray: 6 4;
+}

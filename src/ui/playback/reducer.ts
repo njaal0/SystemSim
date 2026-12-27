@@ -50,6 +50,8 @@ export interface LogEntry {
   readonly tick: number;
   readonly kind: TickEvent["kind"];
   readonly text: string;
+  /** Only on an incident that changed nothing, e.g. the cache "coming back" after it was restarted. */
+  readonly noEffect?: true;
 }
 
 export interface PlaybackState {
@@ -178,7 +180,12 @@ function applyEngine(state: PlaybackState, command: Command): PlaybackState {
 }
 
 function logEntries(metrics: readonly TickMetrics[]): LogEntry[] {
-  return metrics.flatMap((tick) => tick.events.map((event) => ({ tick: tick.tick, kind: event.kind, text: event.text })));
+  return metrics.flatMap((tick) =>
+    tick.events.map((event): LogEntry => {
+      const entry = { tick: tick.tick, kind: event.kind, text: event.text };
+      return event.noEffect === true ? { ...entry, noEffect: true } : entry;
+    }),
+  );
 }
 
 function describe(event: Extract<EngineEvent, { type: "error" }>): string {
