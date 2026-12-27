@@ -40,3 +40,20 @@ Every task ends with `npm run typecheck`, `npm run lint`, `npm test` and `npm ru
 **Order:** 1 and 2 in parallel (different files), then 3, then 4, then 5, 6 and 7.
 
 **Not in step 5:** side-by-side comparison of two runs while playing (step 6), new scenarios (step 7), a dark theme.
+
+## Going live (manual steps)
+
+Done once by Njål, in GitHub and at the DNS provider. The deploy workflow (`.github/workflows/deploy.yml`) does the rest on every push to `main`.
+
+**Do steps 2 and 3 before merging the step 5 pull request.** The merge is a push to `main`, so it starts the deploy workflow at once, and its `configure-pages` step fails if Pages is not yet set up. If that happens, the run is not lost: finish steps 2 and 3, then open the failed run in the Actions tab and press Re-run all jobs (or run the workflow by hand, step 5).
+
+1. **Verify the domain (recommended, do it first).** In your account settings, not the repository's: Settings → Pages → Verified domains → Add a domain, enter `njaalnordal.no`, and add the TXT record GitHub shows (host `_github-pages-challenge-njaal0`) at the DNS provider, then press Verify. This stops anyone else's repository from claiming a `njaalnordal.no` subdomain if the site is ever unpublished.
+2. **Let Actions publish.** Repository Settings → Pages → Build and deployment → Source: **GitHub Actions**.
+3. **Set the custom domain.** Same page → Custom domain: enter `systemsim.njaalnordal.no` and Save. This setting is what serves the site at the domain: for Actions deploys GitHub ignores the `CNAME` file in the build (`public/CNAME` only records the domain next to the code).
+4. **Add the DNS record.** At the DNS provider for `njaalnordal.no`: a **CNAME** record, host `systemsim`, value `njaal0.github.io` (the account's Pages host, without the repository name). Some providers want the full host `systemsim.njaalnordal.no` or a trailing dot on the value.
+5. **Deploy.** Merge to `main`, or run the Deploy workflow by hand (Actions → Deploy → Run workflow).
+6. **Turn on HTTPS.** Back in Settings → Pages, wait until the DNS check passes and the certificate is issued (minutes, sometimes up to a day), then tick **Enforce HTTPS**. GitHub gets the certificate from Let's Encrypt: if `njaalnordal.no` has a CAA record at the DNS provider, it must allow `letsencrypt.org`, or the certificate is never issued.
+7. **Check.** `https://systemsim.njaalnordal.no` loads without login, `http://` redirects to it, and `https://systemsim.njaalnordal.no/#assumptions` opens the assumptions page.
+8. **Protect `main` (optional).** Repository Settings → Rules (or Branches) → add a rule for `main` that requires a pull request and the CI checks to pass before merging. The deploy workflow trusts that what reaches `main` has passed CI; this rule makes that a setting instead of a habit.
+
+The app routes only by hash (`#assumptions`, `src/ui/view.ts`). The part after `#` never reaches the server, so the app only ever needs `/` (served by `index.html`), and no `404.html` is needed.

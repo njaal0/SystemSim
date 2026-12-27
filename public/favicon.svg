@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <!-- The header's accent mark (colours.accent in src/ui/tokens.ts) with three connected boxes: a tiny architecture diagram. -->
+  <rect width="32" height="32" rx="7" fill="#0072b2"/>
+  <path d="M12 16h4M16 10v12M16 10h4M16 22h4" stroke="#ffffff" stroke-width="2" fill="none"/>
+  <rect x="5" y="12.5" width="7" height="7" rx="1.5" fill="#ffffff"/>
+  <rect x="20" y="6.5" width="7" height="7" rx="1.5" fill="#ffffff"/>
+  <rect x="20" y="18.5" width="7" height="7" rx="1.5" fill="#ffffff"/>
+</svg>

@@ -205,6 +205,26 @@ describe("lint boundaries", () => {
     });
   });
 
+  describe("scripts", () => {
+    const file = "scripts/example.ts";
+    const scriptsBlackBox = "The screenshot script is black-box: drive the page, do not import the app's code.";
+
+    it.each(["../src/ui/App", "../src/engine"])("rejects importing %s", async (specifier) => {
+      const reported = await lint(file, `import { value } from "${specifier}";\nexport const used = value;\n`);
+      expectReported(reported, "no-restricted-imports", scriptsBlackBox);
+    });
+
+    it("rejects dynamically importing the app's code", async () => {
+      const reported = await lint(file, `export const mod = import("../src/ui/App");\n`);
+      expectReported(reported, "no-restricted-syntax", scriptsBlackBox);
+    });
+
+    it("allows importing the browser tests' helpers (control case)", async () => {
+      const reported = await lint(file, `import { diagram } from "../e2e/helpers.ts";\nexport const find = diagram;\n`);
+      expect(reported).toEqual([]);
+    });
+  });
+
   describe("outside the modules", () => {
     it.each(["src/example.ts", "src/shared/example.ts"])("rejects code in %s", async (file) => {
       const reported = await lint(file, `export const value = 1;\n`);

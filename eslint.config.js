@@ -44,6 +44,12 @@ const importsOutsideE2e = {
   message: "Browser tests are black-box: drive the page, do not import the app's code.",
 };
 
+/** From scripts/: the app's code. The screenshot script may share e2e/helpers.ts. */
+const importsSrc = {
+  regex: String.raw`(^|/)src(/|$)`,
+  message: "The screenshot script is black-box: drive the page, do not import the app's code.",
+};
+
 /**
  * Turns an import pattern into a no-restricted-syntax entry for import("...").
  * Selector regexes are delimited by "/", so slashes are written as \x2F.
@@ -141,6 +147,17 @@ export default defineConfig(
     rules: {
       "no-restricted-imports": ["error", { patterns: [importsOutsideE2e] }],
       "no-restricted-syntax": ["error", ...noRequire, noComputedDynamicImport, dynamicImportOf(importsOutsideE2e)],
+    },
+  },
+
+  // The screenshot script: black-box like the browser tests, and may reuse
+  // their helpers.
+  {
+    files: ["scripts/**"],
+    languageOptions: { globals: { ...globals.node, ...globals.browser } },
+    rules: {
+      "no-restricted-imports": ["error", { patterns: [importsSrc] }],
+      "no-restricted-syntax": ["error", ...noRequire, noComputedDynamicImport, dynamicImportOf(importsSrc)],
     },
   },
 

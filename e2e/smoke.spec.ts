@@ -11,7 +11,7 @@ test.beforeEach(async ({ page }) => {
 });
 
 test("loads with the title and the Cold cache intro", async ({ page }) => {
-  await expect(page).toHaveTitle("SystemSim");
+  await expect(page).toHaveTitle("SystemSim: see how software systems behave under load");
   await expect(page.getByRole("heading", { level: 1, name: "SystemSim" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Cold cache" })).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByRole("heading", { level: 2, name: "About Cold cache" })).toBeVisible();
@@ -121,7 +121,7 @@ test("the assumptions page opens from the header and the intro, and going back k
 
   await page.getByRole("link", { name: "Back to the simulator" }).first().click();
   await expect(page.getByText(`${String(tick)} of 300 ticks run`)).toBeVisible();
-  await expect(page).toHaveTitle("SystemSim");
+  await expect(page).toHaveTitle("SystemSim: see how software systems behave under load");
   await expect(diagram(page).locator('[data-node-id="replica"]')).toBeVisible();
 
   // The intro's link, and the browser's back button.

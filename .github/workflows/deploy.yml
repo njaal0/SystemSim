@@ -1,0 +1,71 @@
+name: Deploy
+
+# Builds the site and publishes it to GitHub Pages at
+# systemsim.njaalnordal.no (ADR 0001). The domain is set in the repository's
+# Pages settings: GitHub ignores CNAME files for Actions deploys, so
+# public/CNAME (which Vite copies into dist) only records the domain next to
+# the code.
+#
+# This workflow does not wait for the CI workflow. The workflow rule
+# (CLAUDE.md) is that main only changes through pull requests whose CI
+# (typecheck, lint, unit and browser tests, build) has passed, and a branch
+# protection rule on main can enforce it. Repeating all of CI here would only
+# slow the deploy down. The build job still runs the unit tests, which take
+# seconds, and `npm run build` type-checks every project (tsc -b), so a main
+# that fails to compile or fails its unit tests is not published even if it
+# got there without a pull request. The browser tests stay in CI: they need a
+# browser download and are the slowest part.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# Least privilege: jobs get read access to the code only, unless they ask for
+# more below.
+permissions:
+  contents: read
+
+# One deploy at a time. A deploy that has started is allowed to finish; a
+# newer push waits for it instead of cancelling it halfway.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # configure-pages only reads the repository's Pages site (GET /pages),
+      # so the build fails early if Pages is not turned on. With its
+      # `enablement` input left off (the default) it changes nothing, so read
+      # access is enough.
+      pages: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/configure-pages@v5
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    # deploy-pages publishes the artifact (pages: write) and proves where the
+    # request comes from with an OIDC token (id-token: write).
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
