@@ -1,11 +1,50 @@
 /* Design tokens: every colour, space, radius, font size and shadow the UI
    uses. Other CSS files refer to these and contain no raw colours
    (tokens.test.ts checks both).
-   The colours mirror src/ui/tokens.ts, the source of truth, which the graphs
-   also read. Change a colour there and here together; the test fails if
-   they differ. */
+   The colours mirror the two palettes in src/ui/tokens.ts, the source of
+   truth, which the graphs also read. Change a colour there and here
+   together; the test fails if they differ.
+   Dark is the default: it applies on :root, so the page is dark even before
+   index.html's script sets data-theme. Light applies with
+   data-theme="light". color-scheme makes form controls and scrollbars
+   match. Shadows and the dialog backdrop are tints rather than palette
+   colours, so each theme has its own (allowed here only). */
 
-:root {
+:root,
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --colour-background: #0b0f14;
+  --colour-surface: #131920;
+  --colour-surface-subtle: #1c242e;
+  --colour-border: #2b3542;
+  --colour-border-strong: #6c7889;
+  --colour-text: #e6edf3;
+  --colour-text-muted: #9ba7b4;
+  --colour-accent: #4dabf7;
+  --colour-accent-hover: #74c0fc;
+  --colour-accent-text: #0b0f14;
+  --colour-healthy: #3fb950;
+  --colour-degraded: #e3a82b;
+  --colour-down: #a7b1bc;
+  --colour-down-surface: #222a33;
+  --colour-overloaded: #ff6b6b;
+  --colour-overloaded-surface: #2f1619;
+  --colour-incident: #e879b9;
+  --colour-choice: #2dd4bf;
+  --colour-chart-vermillion: #f5793b;
+
+  /* On a dark page a shadow barely shows, so panels have none: their 1 px
+     borders do the separating, as in a console. The dialog, which floats
+     above the page, keeps a strong black one. */
+  --shadow-sm: 0 1px 2px rgb(0 0 0 / 30%);
+  --shadow-panel: none;
+  --shadow-dialog: 0 1px 2px rgb(0 0 0 / 30%), 0 8px 24px rgb(0 0 0 / 40%);
+  /* Behind a modal dialog (the run summary). */
+  --overlay-backdrop: rgb(0 0 0 / 65%);
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
   --colour-background: #f6f8fa;
   --colour-surface: #ffffff;
   --colour-surface-subtle: #eef2f6;
@@ -25,8 +64,17 @@
   --colour-incident: #a0457a;
   --colour-choice: #007a5a;
   --colour-chart-vermillion: #d55e00;
-  --colour-chart-green: #009e73;
 
+  /* Shadows are a tint of the light text colour (#1f2328). */
+  --shadow-sm: 0 1px 2px rgb(31 35 40 / 6%);
+  --shadow-panel: 0 1px 2px rgb(31 35 40 / 4%);
+  --shadow-dialog: 0 1px 2px rgb(31 35 40 / 6%), 0 8px 24px rgb(31 35 40 / 12%);
+  /* Behind a modal dialog (the run summary): the same tint, see-through. */
+  --overlay-backdrop: rgb(31 35 40 / 45%);
+}
+
+/* Everything else is the same in both themes. */
+:root {
   /* Spacing: a 4 px based scale. */
   --space-1: 0.25rem;
   --space-2: 0.5rem;
@@ -35,20 +83,17 @@
   --space-5: 1.5rem;
   --space-6: 2rem;
 
-  --radius-sm: 6px;
-  --radius: 8px;
+  /* Small radii, for a dense console look. */
+  --radius-sm: 4px;
+  --radius: 6px;
 
   --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+  /* Panel headings and labels, in capitals and letter-spaced. */
+  --font-size-2xs: 0.75rem;
   --font-size-xs: 0.8125rem;
   --font-size-sm: 0.875rem;
   --font-size-base: 1rem;
   --font-size-md: 1.0625rem;
   --font-size-lg: 1.5rem;
-
-  /* Shadows are a tint of the text colour (#1f2328), not a palette colour. */
-  --shadow-sm: 0 1px 2px rgb(31 35 40 / 6%);
-  --shadow-panel: 0 1px 2px rgb(31 35 40 / 4%), 0 2px 8px rgb(31 35 40 / 4%);
-  /* Behind a modal dialog (the run summary): the same tint, see-through. */
-  --overlay-backdrop: rgb(31 35 40 / 45%);
 }

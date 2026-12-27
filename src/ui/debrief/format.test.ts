@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { formatCount, formatHighestP99, formatMonthlyCost, formatTicksOverTarget } from "./format.ts";
+import { formatCount } from "../format.ts";
+import { formatHighestP99, formatMonthlyCost, formatTicksOverTarget } from "./format.ts";
 import type { RunSummary } from "./summary.ts";
 
 const summary: RunSummary = {

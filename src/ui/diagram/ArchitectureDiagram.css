@@ -12,6 +12,12 @@
   max-width: 100%;
   overflow-x: auto;
   color: var(--colour-text);
+  /* A faint dot grid behind the nodes, like a canvas. The nodes are filled
+     with the panel's colour, so they cover it. */
+  background-image: radial-gradient(circle, var(--colour-border) 1px, transparent 1.5px);
+  background-size: 16px 16px;
+  background-position: center;
+  border-radius: var(--radius-sm);
 }
 
 .architecture-diagram svg {
@@ -27,6 +33,7 @@
 .architecture-diagram text {
   fill: var(--colour-text);
   font-size: 13px;
+  font-variant-numeric: tabular-nums;
 }
 
 .architecture-diagram__arrowhead {
@@ -74,7 +81,7 @@
 .diagram-node__box {
   fill: var(--colour-surface);
   stroke: var(--colour-border-strong);
-  stroke-width: 1.5;
+  stroke-width: 1;
 }
 
 .diagram-node__type {
@@ -88,6 +95,11 @@
 .diagram-node--up .diagram-node__health {
   fill: var(--colour-healthy);
   font-weight: 600;
+}
+
+/* The load meter: an accent bar on a faint track. */
+.diagram-node__track {
+  fill: var(--colour-border);
 }
 
 .diagram-node__bar {
@@ -118,10 +130,12 @@
   text-transform: uppercase;
 }
 
-/* Overloaded: thick red border, full red bar and bold red load text. */
+/* Overloaded: thick red border with a soft red glow, full red bar and bold
+   red load text. */
 .diagram-node--overloaded .diagram-node__box {
   stroke: var(--colour-overloaded);
-  stroke-width: 3;
+  stroke-width: 2.5;
+  filter: drop-shadow(0 0 6px var(--colour-overloaded));
 }
 
 .diagram-node--overloaded .diagram-node__bar {

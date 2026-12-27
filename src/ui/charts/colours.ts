@@ -1,26 +1,41 @@
 // Graph colours, by role, from the design tokens (../tokens.ts), so the
-// graphs share the page's palette. The lines use the Okabe–Ito palette,
-// which stays distinguishable with the common forms of colour blindness:
-// its blue is the page's accent, and its light members (yellow, sky blue,
-// orange) are left out. Lines that share a chart also differ in dash pattern,
-// so colour is never the only cue.
+// graphs share the page's palette in either theme. The lines use the
+// Okabe–Ito palette (lightened for the dark theme), which stays
+// distinguishable with the common forms of colour blindness: its blue is the
+// page's accent, and its light members (yellow, sky blue, orange) are left
+// out, as is its bluish green, which is too close to the choice markers.
+// Lines that share a chart also differ in dash pattern, so colour is never
+// the only cue.
 //
-// Constants rather than CSS variables, because uPlot draws on a canvas and
-// takes colours as strings.
+// Strings rather than CSS variables, because uPlot draws on a canvas and
+// takes colours as strings. So a theme change has to rebuild the charts.
 
-import { colours } from "../tokens.ts";
+import { themes, type Theme } from "../tokens.ts";
 
-export const chartColours = {
-  blue: colours.accent,
-  vermillion: colours.chartVermillion,
-  green: colours.chartGreen,
-  grey: colours.textMuted,
-  /** In place of Okabe–Ito black, for a fourth line on one chart. */
-  black: colours.text,
+export interface ChartColours {
+  readonly blue: string;
+  readonly vermillion: string;
+  readonly grey: string;
+  /** In place of Okabe–Ito black, for a fourth line on one chart: the text colour, so light on dark. */
+  readonly black: string;
   /** Incident and choice markers, as in the event log. */
-  incident: colours.incident,
-  choice: colours.choice,
+  readonly incident: string;
+  readonly choice: string;
   /** Axis text and grid lines. */
-  axis: colours.textMuted,
-  grid: colours.border,
-} as const;
+  readonly axis: string;
+  readonly grid: string;
+}
+
+export function chartColours(theme: Theme): ChartColours {
+  const palette = themes[theme];
+  return {
+    blue: palette.accent,
+    vermillion: palette.chartVermillion,
+    grey: palette.textMuted,
+    black: palette.text,
+    incident: palette.incident,
+    choice: palette.choice,
+    axis: palette.textMuted,
+    grid: palette.border,
+  };
+}

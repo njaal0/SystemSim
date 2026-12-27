@@ -56,12 +56,15 @@ describe("scenario list", () => {
   });
 
   it.each(scenarios)("$id has an intro with every part filled in", ({ intro }) => {
-    for (const part of [intro.setting, intro.whatHappens, intro.watch, intro.accuracy]) {
+    for (const part of [intro.setting, intro.whatHappens, intro.watch, intro.watchMore, intro.timeScale, intro.accuracy]) {
       expect(part.trim()).not.toBe("");
     }
     expect(intro.setting).toContain("Browse products");
     expect(intro.setting).toContain("Place order");
-    expect(intro.accuracy).toMatch(/illustrative/);
+    expect(intro.accuracy).toBe("Capacities and prices are illustrative, not measured on a real system.");
+    // The time scale is about time only; the accuracy line says the rest once.
+    expect(intro.timeScale).toMatch(/tick/);
+    expect(intro.timeScale).not.toMatch(/illustrative|measured|capacit|price/i);
   });
 
   it("finds a scenario by id for deep links", () => {
@@ -85,7 +88,7 @@ describe("intro facts match the scenario files", () => {
   const introText = (id: string) => {
     const intro = getScenario(id)?.intro;
     if (intro === undefined) throw new Error(`no intro for ${id}`);
-    return [intro.setting, intro.whatHappens, intro.watch, intro.accuracy].join(" ");
+    return [intro.setting, intro.whatHappens, intro.watch, intro.watchMore, intro.timeScale, intro.accuracy].join(" ");
   };
   const appServers = (nodes: readonly { id: string; config: object }[]) => {
     const config = nodes.find((node) => node.id === "app")?.config;

@@ -10,7 +10,7 @@
 // - Health: an up node has a solid border; a degraded node a dashed border;
 //   a down node is greyed out with a dashed border. The status is written on
 //   the node.
-// - Load: a bar along the bottom fills with utilisation. Above 100% the bar
+// - Load: a bar along the bottom fills its track with utilisation. Above 100% the bar
 //   is full, the border is thick and the node says "overloaded". A node
 //   with no capacity (down, or degraded to 0%) says "unavailable", in the
 //   box and to screen readers, instead of showing the engine's utilisation 0.
@@ -284,6 +284,16 @@ export function ArchitectureDiagram({ state, metrics }: ArchitectureDiagramProps
               <text x={NODE_TEXT_INSET} y={line(5)} className="diagram-node__arrivals">
                 {view.arrivalsRps === undefined ? "in: –" : `in: ${formatRps(view.arrivalsRps)}`}
               </text>
+              {!noCapacity && (
+                // The bar's empty track, so the load reads as a meter.
+                <rect
+                  className="diagram-node__track"
+                  x={NODE_BAR_INSET}
+                  y={NODE_HEIGHT - NODE_BAR_HEIGHT - NODE_BAR_INSET}
+                  width={NODE_WIDTH - 2 * NODE_BAR_INSET}
+                  height={NODE_BAR_HEIGHT}
+                />
+              )}
               {view.utilisation !== undefined && !noCapacity && (
                 <rect
                   className="diagram-node__bar"

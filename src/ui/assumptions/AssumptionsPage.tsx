@@ -11,6 +11,7 @@
 import { useEffect, useRef } from "react";
 
 import { ASSUMPTION_SECTIONS, ASSUMPTIONS_INTRO, SOURCE_LABELS } from "./content.ts";
+import "./AssumptionsPage.css";
 
 export function AssumptionsPage() {
   const headingRef = useRef<HTMLHeadingElement>(null);

@@ -1,5 +1,16 @@
-// Playback controls: play or pause, step, reset and speed, plus a status line
-// with the ticks run, the finished message and any engine error.
+// Playback controls, as a slim toolbar: play or pause, step, reset and speed,
+// then the tick progress (a thin bar and "75 of 300 ticks run"), the
+// finished message and any engine error.
+//
+// The bar is decorative (aria-hidden): the text next to it says the same,
+// and a progressbar role would only repeat it.
+//
+// The status line is kept short and a constant width, so the toolbar fits
+// on one row from 1024 px and never rewraps during a run: the current tick
+// sits in a box as wide as the scenario's last tick ("7" takes the room of
+// "300"), and the finished message is one word. A scenario's compressed time
+// (Growing pains' "about 6 months") is not repeated here: its summary, the
+// intro's "Read more" and the graphs' time axis say it.
 //
 // Buttons that would do nothing in the current status are disabled. Step is
 // also disabled while playing: the timer is already advancing the run.
@@ -36,6 +47,15 @@ export interface ControlsProps {
   readonly summaryButtonRef?: Ref<HTMLButtonElement>;
 }
 
+/**
+ * The current tick's width: as many character widths as the last tick has
+ * digits, e.g. "3ch" for 300. The status line is monospaced, so every digit
+ * is one ch wide.
+ */
+function tickWidth(durationTicks: number): string {
+  return `${String(String(durationTicks).length)}ch`;
+}
+
 export function Controls({
   state,
   onPlay,
@@ -51,14 +71,21 @@ export function Controls({
   const playing = status === "playing";
   const finished = status === "finished";
 
+  const progress =
+    scenario !== null && simState !== null && scenario.durationTicks > 0
+      ? Math.min(1, simState.tick / scenario.durationTicks)
+      : 0;
+
   return (
     <section className="app__panel app__controls" aria-labelledby="controls-heading">
-      <h2 id="controls-heading">Playback</h2>
+      <h2 id="controls-heading" className="visually-hidden">
+        Playback
+      </h2>
       <div className="controls">
         <div className="controls__group">
           <button
             type="button"
-            className="button--primary"
+            className="button--primary controls__play"
             {...softDisabled(!loaded || finished, playing ? onPause : onPlay)}
           >
             {playing ? "Pause" : "Play"}
@@ -70,12 +97,12 @@ export function Controls({
             Reset
           </button>
         </div>
-        <div className="controls__group controls__group--speed" role="group" aria-label="Speed">
+        <div className="controls__group segmented" role="group" aria-label="Speed">
           {SPEEDS.map((option) => (
             <button
               key={option}
               type="button"
-              className="controls__speed"
+              className="controls__speed segmented__option"
               aria-pressed={option === speed}
               aria-label={`Speed ${String(option)}×`}
               onClick={() => {
@@ -87,26 +114,28 @@ export function Controls({
             </button>
           ))}
         </div>
-      </div>
-      {scenario !== null && simState !== null && (
-        <p className="controls__status">
-          {simState.tick} of {scenario.durationTicks} ticks run
-          {scenario.compressedTime !== undefined && (
-            <span className="controls__compressed">
-              {" "}
-              ({scenario.durationTicks} ticks = {scenario.compressedTime})
-            </span>
-          )}
+        {scenario !== null && simState !== null && (
+          <div className="controls__progress">
+            <p className="controls__status">
+              <span className="controls__tick" style={{ width: tickWidth(scenario.durationTicks) }}>
+                {simState.tick}
+              </span>{" "}
+              of {scenario.durationTicks} ticks run
+            </p>
+            <div className="controls__bar" aria-hidden="true">
+              <div className="controls__bar-fill" style={{ width: `${String(progress * 100)}%` }} />
+            </div>
+          </div>
+        )}
+        <p className="controls__finished" role="status">
+          {finished ? "Finished" : ""}
         </p>
-      )}
-      <p className="controls__finished" role="status">
-        {finished ? "Finished — reset to run again" : ""}
-      </p>
-      {finished && onShowSummary !== undefined && (
-        <button ref={summaryButtonRef} type="button" className="controls__summary" onClick={onShowSummary}>
-          Show run summary
-        </button>
-      )}
+        {finished && onShowSummary !== undefined && (
+          <button ref={summaryButtonRef} type="button" className="controls__summary" onClick={onShowSummary}>
+            Show run summary
+          </button>
+        )}
+      </div>
       {error !== null && (
         <p className="controls__error" role="alert">
           {error}

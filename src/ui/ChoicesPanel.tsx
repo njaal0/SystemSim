@@ -3,17 +3,19 @@
 //
 // A choice never moves time (ADR 0005). Clicking queues it in the playback
 // state's `pendingActions`, and the next tick applies it: the next timer
-// firing while playing, the next step while paused. So the panel says so,
-// and while paused (or before the first tick) it adds how to apply it.
+// firing while playing, the next step while paused. So the panel says so in
+// a "Pending" list, and the choice's own card says "Pending"; while paused
+// (or before the first tick) the card adds how to apply it, right where the
+// visitor clicked, which in the desktop rail may be far from the list.
 //
 // Choices can be made while ready, playing or paused. When idle or finished,
 // every button is disabled. The playback controls say when a run has
-// finished, so the panel does not repeat it. A choice the engine reports as unavailable is
-// disabled too, with "Not available now". A choice that is already pending
-// is disabled with "Pending", so a double-click or a second click while
-// paused cannot queue it twice (the engine would refuse the second one and
-// log it as rejected). All of these use aria-disabled (softDisabled.ts),
-// because a choice can become disabled while focused.
+// finished, so the panel does not repeat it. A choice the engine reports as
+// unavailable is disabled too, with "Not available now". A choice that is
+// already pending is disabled with its pending status, so a double-click or
+// a second click while paused cannot queue it twice (the engine would refuse
+// the second one and log it as rejected). All of these use aria-disabled
+// (softDisabled.ts), because a choice can become disabled while focused.
 //
 // When nothing is loaded (status "idle", e.g. after a failed load) the panel
 // says so instead of claiming the scenario offers no choices.
@@ -46,10 +48,13 @@ export function ChoicesPanel({ state, onChoose }: ChoicesPanelProps) {
   const pending = pendingIds.map((id) => labels.get(id) ?? id);
   const latestPending = pending.at(-1);
   const made = events.filter((entry) => entry.kind === "choice");
+  const pendingText = status === "playing" ? "Pending" : "Pending: step or play to apply it";
 
   return (
     <section className="app__panel app__choices" aria-labelledby="choices-heading">
-      <h2 id="choices-heading">Your choices</h2>
+      <h2 id="choices-heading" className="caps-label">
+        Your choices
+      </h2>
       {status === "idle" ? (
         <p className="choices__empty">No scenario is loaded.</p>
       ) : choices.length === 0 ? (
@@ -61,7 +66,7 @@ export function ChoicesPanel({ state, onChoose }: ChoicesPanelProps) {
             const statusId = `choice-status-${choice.id}`;
             const isPending = pendingSet.has(choice.id);
             // Pending wins: once applied, the engine decides availability again.
-            const statusText = isPending ? "Pending" : choice.available ? undefined : "Not available now";
+            const statusText = isPending ? pendingText : choice.available ? undefined : "Not available now";
             return (
               <li key={choice.id} className="choices__item">
                 <button
@@ -93,7 +98,7 @@ export function ChoicesPanel({ state, onChoose }: ChoicesPanelProps) {
       </p>
       {pending.length > 0 && (
         <div className="choices__pending">
-          <h3 id="choices-pending-heading" className="choices__subheading">
+          <h3 id="choices-pending-heading" className="caps-label choices__subheading">
             Pending
           </h3>
           <ul className="choices__list" role="list" aria-labelledby="choices-pending-heading">
@@ -101,17 +106,16 @@ export function ChoicesPanel({ state, onChoose }: ChoicesPanelProps) {
               <li key={index}>{label}: applies at the next tick</li>
             ))}
           </ul>
-          {status !== "playing" && <p className="choices__hint">Step or play to apply {pending.length === 1 ? "it" : "them"}.</p>}
         </div>
       )}
 
-      <h3 id="choices-made-heading" className="choices__subheading">
+      <h3 id="choices-made-heading" className="caps-label choices__subheading">
         Choices made
       </h3>
       {made.length === 0 ? (
         <p className="choices__empty">None yet.</p>
       ) : (
-        <ol className="choices__list choices__list--made" role="list" aria-labelledby="choices-made-heading">
+        <ol className="choices__list" role="list" aria-labelledby="choices-made-heading">
           {made.map((entry, index) => (
             <li key={index}>
               Tick {entry.tick}: {entry.text}

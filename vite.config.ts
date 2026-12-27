@@ -29,6 +29,9 @@ export default defineConfig({
           // Vitest replaces CSS with an empty string by default. Style tests
           // read a stylesheet's text with a `?raw` import, so let those through.
           css: { include: [/\.css\?raw$/] },
+          // Some App tests step a whole 300-tick run through the page, which
+          // takes 2-3 s here and more than the default 5 s on CI's runners.
+          testTimeout: 20_000,
         },
       },
     ],

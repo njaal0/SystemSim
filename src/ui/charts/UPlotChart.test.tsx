@@ -26,6 +26,7 @@ vi.mock("uplot", () => ({ default: uPlotMock.constructor }));
 const options = { series: [{}, { label: "value" }] };
 const first: ChartData = [[0, 1], [10, 20]];
 const second: ChartData = [[0, 1, 2], [10, 20, 30]];
+const colours = { incident: "#aa0000", choice: "#00aa00" };
 
 describe("UPlotChart", () => {
   beforeEach(() => {
@@ -34,7 +35,7 @@ describe("UPlotChart", () => {
   });
 
   it("creates the chart once with the data and a size, inside its container", () => {
-    const { container } = render(<UPlotChart options={options} data={first} height={150} />);
+    const { container } = render(<UPlotChart options={options} data={first} markerColours={colours} height={150} />);
 
     expect(uPlotMock.constructor).toHaveBeenCalledTimes(1);
     const [opts, data, target] = uPlotMock.constructor.mock.calls[0] as unknown as [
@@ -50,23 +51,23 @@ describe("UPlotChart", () => {
   });
 
   it("updates the data with setData instead of creating a second chart", () => {
-    const { rerender } = render(<UPlotChart options={options} data={first} />);
-    rerender(<UPlotChart options={options} data={second} />);
+    const { rerender } = render(<UPlotChart options={options} data={first} markerColours={colours} />);
+    rerender(<UPlotChart options={options} data={second} markerColours={colours} />);
 
     expect(uPlotMock.constructor).toHaveBeenCalledTimes(1);
     expect(uPlotMock.instances[0]?.setData).toHaveBeenLastCalledWith(second);
   });
 
   it("does not touch the chart when it re-renders with the same data", () => {
-    const { rerender } = render(<UPlotChart options={options} data={first} />);
+    const { rerender } = render(<UPlotChart options={options} data={first} markerColours={colours} />);
     const calls = uPlotMock.instances[0]?.setData.mock.calls.length;
-    rerender(<UPlotChart options={options} data={first} />);
+    rerender(<UPlotChart options={options} data={first} markerColours={colours} />);
 
     expect(uPlotMock.instances[0]?.setData.mock.calls.length).toBe(calls);
   });
 
   it("destroys the chart on unmount", () => {
-    const { unmount } = render(<UPlotChart options={options} data={first} />);
+    const { unmount } = render(<UPlotChart options={options} data={first} markerColours={colours} />);
     unmount();
 
     expect(uPlotMock.instances).toHaveLength(1);
@@ -87,7 +88,7 @@ describe("UPlotChart", () => {
       },
     );
     try {
-      const { unmount } = render(<UPlotChart options={options} data={first} height={120} />);
+      const { unmount } = render(<UPlotChart options={options} data={first} markerColours={colours} height={120} />);
       onResize?.();
 
       expect(uPlotMock.instances[0]?.setSize).toHaveBeenCalledWith({ width: expect.any(Number) as unknown, height: 120 });
@@ -114,7 +115,7 @@ describe("UPlotChart", () => {
     try {
       const { unmount } = render(
         <StrictMode>
-          <UPlotChart options={options} data={first} />
+          <UPlotChart options={options} data={first} markerColours={colours} />
         </StrictMode>,
       );
 
@@ -171,7 +172,7 @@ describe("the marker plugin", () => {
   ];
 
   it("draws one line per marker in the visible range and skips the rest", () => {
-    render(<UPlotChart options={options} data={first} markers={[...inRange, { tick: 500, kind: "choice", text: "later" }]} />);
+    render(<UPlotChart options={options} data={first} markerColours={colours} markers={[...inRange, { tick: 500, kind: "choice", text: "later" }]} />);
     const { chart, ctx } = fakeChart();
 
     drawHook()(chart);
@@ -184,13 +185,31 @@ describe("the marker plugin", () => {
   });
 
   it("draws the new markers after a re-render, without recreating the chart", () => {
-    const { rerender } = render(<UPlotChart options={options} data={first} markers={inRange} />);
-    rerender(<UPlotChart options={options} data={second} markers={[{ tick: 40, kind: "incident", text: "new" }]} />);
+    const { rerender } = render(<UPlotChart options={options} data={first} markerColours={colours} markers={inRange} />);
+    rerender(<UPlotChart options={options} data={second} markerColours={colours} markers={[{ tick: 40, kind: "incident", text: "new" }]} />);
     const { chart, ctx } = fakeChart();
 
     drawHook()(chart);
 
     expect(uPlotMock.constructor).toHaveBeenCalledTimes(1);
     expect(ctx.moveTo.mock.calls).toEqual([[40, 0]]);
+  });
+
+  it("draws markers in their colours, and recreates the chart when the colours change", () => {
+    const { rerender } = render(<UPlotChart options={options} data={first} markerColours={colours} markers={inRange} />);
+    const styles = () => {
+      const { chart, ctx } = fakeChart();
+      const seen: string[] = [];
+      ctx.stroke.mockImplementation(() => seen.push(ctx.strokeStyle));
+      drawHook()(chart);
+      return seen;
+    };
+    expect(styles()).toEqual(["#aa0000", "#00aa00"]);
+
+    // An equal but new object counts as a change, so callers memoise it.
+    rerender(<UPlotChart options={options} data={first} markerColours={{ incident: "#0000aa", choice: "#aaaa00" }} markers={inRange} />);
+    expect(uPlotMock.constructor).toHaveBeenCalledTimes(2);
+    expect(uPlotMock.instances[0]?.destroy).toHaveBeenCalledTimes(1);
+    expect(styles()).toEqual(["#0000aa", "#aaaa00"]);
   });
 });

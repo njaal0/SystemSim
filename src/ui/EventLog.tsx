@@ -30,18 +30,20 @@ export function EventLog({ events }: EventLogProps) {
 
   return (
     <section className="app__panel app__events" aria-labelledby="events-heading">
-      <h2 id="events-heading">Events</h2>
+      <h2 id="events-heading" className="caps-label">
+        Events
+      </h2>
       <p className="visually-hidden" aria-live="polite">
         {announced === undefined ? "" : `Tick ${String(announced.tick)}, ${announced.kind}: ${entryText(announced)}`}
       </p>
       {newestFirst.length === 0 ? (
-        <p className="event-log__empty">No events yet.</p>
+        <p className="event-log__empty">Incidents and your choices appear here, newest first.</p>
       ) : (
         <ol className="event-log" role="list">
           {newestFirst.map((entry, index) => (
             <li key={events.length - index} className={`event-log__entry event-log__entry--${entry.kind}`}>
               <span className="event-log__tick">Tick {entry.tick}</span>
-              <span className="event-log__kind">{entry.kind}</span>
+              <span className="caps-label event-log__kind">{entry.kind}</span>
               <span className="event-log__text">{entryText(entry)}</span>
             </li>
           ))}

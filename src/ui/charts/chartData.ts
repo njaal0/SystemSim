@@ -9,7 +9,7 @@
 
 import type { TickMetrics } from "../../engine/index.ts";
 import { LATENCY_TARGET_MS } from "../../scenarios/index.ts";
-import { NEGLIGIBLE_RPS } from "../format.ts";
+import { hasCompleted, hasFinished } from "../metricsRules.ts";
 
 /**
  * `[xs, ...series]`. A null value is a gap: uPlot leaves the line out there.
@@ -33,9 +33,9 @@ function ticks(history: readonly TickMetrics[]): number[] {
  *
  * Latency covers successful requests only (ADR 0004), and the engine reports
  * 0 ms when nothing completed. Drawn as 0, that tick would look like perfect
- * latency at the worst moment, so it becomes a gap (null) instead. A completed
- * rate below NEGLIGIBLE_RPS is rounding residue and counts as nothing, as in
- * the run summary.
+ * latency at the worst moment, so it becomes a gap (null) instead. Whether
+ * anything completed is decided by hasCompleted (../metricsRules.ts), as in
+ * the run summary and the stat tiles.
  *
  * The target is a constant series at LATENCY_TARGET_MS, so p99 can be read
  * against it. The engine caps each node's latency at that node's timeout, and
@@ -45,11 +45,10 @@ function ticks(history: readonly TickMetrics[]): number[] {
  * flat p99 means the system is saturated, not stable.
  */
 export function latencyData(history: readonly TickMetrics[]): ChartData {
-  const completed = (metrics: TickMetrics) => metrics.completedRps >= NEGLIGIBLE_RPS;
   return [
     ticks(history),
-    history.map((metrics) => (completed(metrics) ? metrics.latency.p50Ms : null)),
-    history.map((metrics) => (completed(metrics) ? metrics.latency.p99Ms : null)),
+    history.map((metrics) => (hasCompleted(metrics) ? metrics.latency.p50Ms : null)),
+    history.map((metrics) => (hasCompleted(metrics) ? metrics.latency.p99Ms : null)),
     history.map(() => LATENCY_TARGET_MS),
   ];
 }
@@ -60,11 +59,11 @@ export function latencyData(history: readonly TickMetrics[]): ChartData {
  * The engine reports an error rate of 0 when nothing finished (neither
  * completed nor failed), for example when every failure is waiting to be
  * retried. Drawn as 0%, that tick would look healthy during an outage, so it
- * becomes a gap (null) instead, the same rule as for latency.
+ * becomes a gap (null) instead, the same rule as for latency (hasFinished,
+ * ../metricsRules.ts).
  */
 export function errorRateData(history: readonly TickMetrics[]): ChartData {
-  const finished = (metrics: TickMetrics) => metrics.completedRps + metrics.failedRps >= NEGLIGIBLE_RPS;
-  return [ticks(history), history.map((metrics) => (finished(metrics) ? metrics.errorRate * 100 : null))];
+  return [ticks(history), history.map((metrics) => (hasFinished(metrics) ? metrics.errorRate * 100 : null))];
 }
 
 /**

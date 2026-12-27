@@ -1,7 +1,9 @@
-// Number formats shared by the diagram and the graphs, so a rate reads the
-// same everywhere on the page.
+// Number formats shared by the diagram, the graphs, the stat tiles and the run
+// summary, so a number reads the same everywhere on the page.
 
 const compact = new Intl.NumberFormat("en-US", { notation: "compact", maximumSignificantDigits: 3 });
+const whole = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
+const dollars = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 });
 
 /**
  * Rates below this round to 0.0 at one decimal, so formatRate prints "<0.1"
@@ -35,4 +37,14 @@ export function formatRate(rps: number): string {
 export function formatRps(rps: number): string {
   const rate = formatRate(rps);
   return rate === "–" ? rate : `${rate} rps`;
+}
+
+/** A whole number with thousands separators: 26962 → "26,962", 3007.56 → "3,008". */
+export function formatCount(count: number): string {
+  return whole.format(count);
+}
+
+/** Whole US dollars: 414.3 → "$414", 12345 → "$12,345". */
+export function formatDollars(usd: number): string {
+  return dollars.format(usd);
 }

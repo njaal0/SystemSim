@@ -4,7 +4,7 @@
 
 **Live:** [systemsim.njaalnordal.no](https://systemsim.njaalnordal.no)
 
-![The SystemSim diagram and graphs in the Cold cache scenario. The cache is down, the database is at 231% load with 567 retries a second on top of the normal traffic, and latency and the error rate have risen sharply.](docs/screenshots/cold-cache-desktop.png)
+![SystemSim in the Cold cache scenario at tick 75, in the dark theme. The architecture diagram shows the cache down and the database at 231% load with 567 retries a second on top of the normal traffic, with the choices in a column beside it. Below are stat tiles reading p99 latency 3,007 ms, over the 500 ms target, and a 32% error rate, then the event log and the latency, error rate, throughput and cost graphs.](docs/screenshots/cold-cache-desktop.png)
 
 *Cold cache, tick 75: the cache is down and the database is overloaded.*
 
@@ -21,7 +21,9 @@ Both scenarios use an online shop, where reads are "Browse products" and writes 
 
 A visit takes a few minutes. Pick a scenario and press play, and watch the diagram and graphs. Make a choice when something goes wrong; it applies on the next tick and shows up in the diagram and as a marker on the graphs. When the run ends, a run summary puts your run next to the same scenario played with no choices.
 
-![Growing pains at tick 300, after a cache was added at tick 150. The database is back to 62% busy, and the latency and error graphs show the spike before the choice and the recovery after it.](docs/screenshots/growing-pains-desktop.png)
+The page is laid out like a monitoring console: the diagram comes first, with the choices beside it on a wide screen, and four tiles show the latest tick's p99 latency, error rate, throughput and monthly cost above the graphs. The tiles are measurements, not scores; only p99 latency and the error rate are ever marked, against the 500 ms target and zero. It opens in a dark theme, and a switch in the top bar changes it to a light one, which the browser remembers.
+
+![Growing pains at tick 300, after a cache was added at tick 150. The diagram shows the database back to 62% busy, the stat tiles a p99 latency of 46 ms against the 500 ms target and a 0% error rate, and the latency and error graphs the spike before the choice and the recovery after it.](docs/screenshots/growing-pains-desktop.png)
 
 *Growing pains, tick 300: a cache added at tick 150 took the database out of overload.*
 
@@ -29,9 +31,13 @@ A visit takes a few minutes. Pick a scenario and press play, and watch the diagr
 
 *The run summary compares the two runs side by side and does not rank them. Below the table are the choices made and their side effects.*
 
-<img src="docs/screenshots/phone.png" width="300" alt="SystemSim on a phone: the playback controls, then the diagram showing the crashed cache with 1,000 requests a second and 567 retries heading on to the database, then the choices.">
+![SystemSim in the light theme at 1024 pixels wide: the top bar with the scenario switch and the theme switch, the Cold cache intro, the playback toolbar at tick 75, and the diagram with the cache down and the database overloaded.](docs/screenshots/cold-cache-light.png)
 
-*On a phone, the panels stack into one column with the diagram right below the controls.*
+*The light theme, chosen with the switch at the top right.*
+
+<img src="docs/screenshots/phone.png" width="300" alt="SystemSim on a phone: the top bar, the short Cold cache intro and the playback controls, then the diagram showing the crashed cache with 1,000 requests a second and 567 retries heading on to the database, then the start of the choices.">
+
+*On a phone, the panels stack into one column, and the diagram is on the first screen, right below the controls.*
 
 ## How it works
 
@@ -98,7 +104,7 @@ src/
   engine/      the simulation: pure TypeScript, deterministic, no DOM
   scenarios/   scenario data (JSON), their intros and their story tests
   ui/          React app: playback, diagram, graphs, run summary, assumptions page
-e2e/           Playwright browser tests: smoke and layout checks
+e2e/           Playwright browser tests: smoke, layout and theme checks
 scripts/       screenshots.ts, which makes the README images and the share image
 tests/         cross-module checks: module boundaries, engine genericity, share metadata
 docs/

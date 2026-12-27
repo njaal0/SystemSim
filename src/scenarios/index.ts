@@ -27,17 +27,24 @@ export const ASSUMED_TICKS_PER_SECOND = 3;
 export const LATENCY_TARGET_MS = 500;
 
 /**
- * What a visitor reads before pressing play, one short paragraph each.
- * Neutral and educational: it says what to watch, never what to do.
+ * What a visitor reads before pressing play. Neutral and educational: it
+ * says what to watch, never what to do. `watch` and `accuracy` are one
+ * sentence each and always shown, with the scenario's one-line summary, so
+ * even a phone's first screen says what happens and where to look; the rest
+ * is under "Read more" (ScenarioIntro.tsx).
  */
 export interface ScenarioIntro {
   /** The app and its architecture at the start. */
   readonly setting: string;
   /** What is about to happen to it. */
   readonly whatHappens: string;
-  /** Where to look in the diagram and the graphs. */
+  /** Where to look first, in one sentence. */
   readonly watch: string;
-  /** The time scale, and that the numbers are illustrative. */
+  /** More on reading the graphs and the event log. */
+  readonly watchMore: string;
+  /** What a tick stands for. */
+  readonly timeScale: string;
+  /** That the numbers are illustrative, in one sentence. */
   readonly accuracy: string;
 }
 
@@ -63,13 +70,12 @@ const INTROS: Readonly<Record<string, ScenarioIntro>> = {
       "There are several ways to respond: restart the cache, turn away some browsing (load shedding), add a " +
       "read replica, upgrade the database server or add an app server. Each has its own cost and side effects. " +
       "You can make a choice whenever it is offered, and the event log records when you made it.",
-    watch:
-      "When the cache fails, watch the database in the diagram and the latency and error graphs. " +
+    watch: "When the cache fails, watch the database in the diagram and the latency and error graphs.",
+    watchMore:
       "Product page views that the load balancer turns away count as errors on the error graph. " +
       "The event log says what happened and when.",
-    accuracy:
-      "One tick is one second of simulated traffic. Capacities and prices are illustrative: " +
-      "they are chosen to show the behaviour, not measured on a real system.",
+    timeScale: "One tick is one second of simulated traffic.",
+    accuracy: "Capacities and prices are illustrative, not measured on a real system.",
   },
   "growing-pains": {
     setting:
@@ -80,12 +86,12 @@ const INTROS: Readonly<Record<string, ScenarioIntro>> = {
       "There are several ways to respond, each with its own cost and side effects. You can make a choice " +
       "whenever it is offered, and the event log records when you made it.",
     watch:
-      "Watch the database’s utilisation in the diagram, and the latency, errors and monthly cost in the graphs. " +
-      "Compare how they move after each choice.",
-    accuracy:
+      "Watch the database’s utilisation in the diagram, and the latency, errors and monthly cost in the graphs.",
+    watchMore: "Compare how the utilisation, latency, errors and cost move after each choice.",
+    timeScale:
       "Time is compressed: the 600 ticks stand for about 6 months, and each tick shows one second of traffic at " +
-      "that point in the growth. Capacities and prices are illustrative: they are chosen to show the behaviour, " +
-      "not measured on a real system.",
+      "that point in the growth.",
+    accuracy: "Capacities and prices are illustrative, not measured on a real system.",
   },
 };
 

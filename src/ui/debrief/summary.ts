@@ -11,7 +11,8 @@
 //   residue such as 1e-16 where the answer is zero, so per-tick rates below
 //   NEGLIGIBLE_RPS (../format.ts) count as 0.
 // - Ticks over target: ticks whose end-to-end p99 was over the latency
-//   target, plus ticks where requests were offered but none completed. The
+//   target, plus ticks where requests were offered but none completed
+//   (hasCompleted in ../metricsRules.ts, shared with the graphs). The
 //   engine reports a p99 of 0 when nothing completed, but nobody got a timely
 //   answer in such a tick, so it counts as over. A tick with no traffic at
 //   all counts as within the target (no scenario has one).
@@ -24,6 +25,7 @@
 
 import type { TickMetrics } from "../../engine/index.ts";
 import { NEGLIGIBLE_RPS } from "../format.ts";
+import { hasCompleted } from "../metricsRules.ts";
 
 export interface ChoiceMade {
   readonly tick: number;
@@ -57,8 +59,7 @@ export function summariseRun(history: readonly TickMetrics[], latencyTargetMs: n
   for (const tick of history) {
     if (tick.failedRps >= NEGLIGIBLE_RPS) failed += tick.failedRps;
 
-    const completed = tick.completedRps >= NEGLIGIBLE_RPS;
-    if (completed) {
+    if (hasCompleted(tick)) {
       highestP99Ms = Math.max(highestP99Ms ?? 0, tick.latency.p99Ms);
       if (tick.latency.p99Ms > latencyTargetMs) ticksOverTarget++;
     } else if (tick.offeredRps.total >= NEGLIGIBLE_RPS) {
