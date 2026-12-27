@@ -1,8 +1,10 @@
 // The four live graphs: latency, error rate, throughput and monthly cost.
 //
-// The chart options are memoised on the time label, so the charts are created
-// once (and again only if the label changes) and then only receive new data
-// each tick (see UPlotChart).
+// The chart options and marker colours are memoised on the time label and
+// the theme, so the charts are created once (and again only if one of those
+// changes) and then only receive new data each tick (see UPlotChart). A
+// theme change rebuilds them, because uPlot draws on a canvas with colours
+// fixed at creation.
 
 import { useMemo } from "react";
 import uPlot from "uplot";
@@ -11,7 +13,8 @@ import type { TickMetrics } from "../../engine/index.ts";
 import { LATENCY_TARGET_MS } from "../../scenarios/index.ts";
 import { formatRps } from "../format.ts";
 import { costData, errorRateData, latencyData, markersFrom, throughputData } from "./chartData.ts";
-import { chartColours } from "./colours.ts";
+import type { Theme } from "../tokens.ts";
+import { chartColours, type ChartColours } from "./colours.ts";
 import { UPlotChart, type UPlotChartProps } from "./UPlotChart.tsx";
 import "./MetricsCharts.css";
 
@@ -28,6 +31,8 @@ export interface MetricsChartsProps {
    * pains). Changing it recreates the charts, so keep it stable.
    */
   readonly timeLabel?: string;
+  /** The page's theme, whose colours the lines, axes and markers take. Changing it recreates the charts. */
+  readonly theme: Theme;
 }
 
 const DEFAULT_TIME_LABEL = "Simulated time (s)";
@@ -85,12 +90,13 @@ function dash(...lengths: number[]): number[] {
 
 /** Options every chart shares, plus its own y axis label, y range and series. */
 function chartOptions(
+  colours: ChartColours,
   timeLabel: string,
   yLabel: string,
   series: uPlot.Series[],
   range: uPlot.Range.Function = fromZero,
 ): ChartOptions {
-  const axis = { stroke: chartColours.axis, grid: { stroke: chartColours.grid }, ticks: { stroke: chartColours.grid } };
+  const axis = { stroke: colours.axis, grid: { stroke: colours.grid }, ticks: { stroke: colours.grid } };
   return {
     // The x values are ticks, not Unix timestamps.
     scales: { x: { time: false }, y: { range } },
@@ -103,41 +109,45 @@ function chartOptions(
   };
 }
 
-/** The options for the four charts, in the order they are drawn. */
-function allOptions(timeLabel: string) {
+/** The options for the four charts, in the order they are drawn, and the markers' colours they share. */
+function allOptions(timeLabel: string, theme: Theme) {
+  const colours = chartColours(theme);
   return {
-    latency: chartOptions(timeLabel, "Latency (ms)", [
-      { label: "p50", stroke: chartColours.blue, width: 2, value: format("ms") },
-      { label: "p99", stroke: chartColours.vermillion, width: 2, dash: dash(8, 3), value: format("ms") },
+    markerColours: { incident: colours.incident, choice: colours.choice },
+    latency: chartOptions(colours, timeLabel, "Latency (ms)", [
+      { label: "p50", stroke: colours.blue, width: 2, value: format("ms") },
+      { label: "p99", stroke: colours.vermillion, width: 2, dash: dash(8, 3), value: format("ms") },
       {
         label: `Target (${LATENCY_TARGET_MS} ms)`,
-        stroke: chartColours.grey,
+        stroke: colours.grey,
         width: 1,
         dash: dash(3, 3),
         value: format("ms"),
       },
     ]),
     errorRate: chartOptions(
+      colours,
       timeLabel,
       "Errors (%)",
-      [{ label: "Error rate", stroke: chartColours.vermillion, width: 2, value: format("%", 1) }],
+      [{ label: "Error rate", stroke: colours.vermillion, width: 2, value: format("%", 1) }],
       percentFromZero,
     ),
-    throughput: chartOptions(timeLabel, "Requests per second", [
-      { label: "Offered", stroke: chartColours.grey, width: 1, dash: dash(3, 3), value: rateLegend },
-      { label: "Completed", stroke: chartColours.blue, width: 2, value: rateLegend },
-      { label: "Failed", stroke: chartColours.vermillion, width: 2, dash: dash(8, 3), value: rateLegend },
-      { label: "Waiting to retry", stroke: chartColours.black, width: 2, dash: dash(10, 3, 2, 3), value: rateLegend },
+    throughput: chartOptions(colours, timeLabel, "Requests per second", [
+      { label: "Offered", stroke: colours.grey, width: 1, dash: dash(3, 3), value: rateLegend },
+      { label: "Completed", stroke: colours.blue, width: 2, value: rateLegend },
+      { label: "Failed", stroke: colours.vermillion, width: 2, dash: dash(8, 3), value: rateLegend },
+      { label: "Waiting to retry", stroke: colours.black, width: 2, dash: dash(10, 3, 2, 3), value: rateLegend },
     ]),
-    cost: chartOptions(timeLabel, "USD per month", [
-      { label: "Monthly cost", stroke: chartColours.green, width: 2, value: format("USD") },
+    cost: chartOptions(colours, timeLabel, "USD per month", [
+      // The only line on its chart, so the accent, like the other main lines.
+      { label: "Monthly cost", stroke: colours.blue, width: 2, value: format("USD") },
     ]),
   };
 }
 
-export function MetricsCharts({ history, timeLabel = DEFAULT_TIME_LABEL }: MetricsChartsProps) {
-  // Recreated only when the label changes, never per tick.
-  const options = useMemo(() => allOptions(timeLabel), [timeLabel]);
+export function MetricsCharts({ history, timeLabel = DEFAULT_TIME_LABEL, theme }: MetricsChartsProps) {
+  // Recreated only when the label or the theme changes, never per tick.
+  const options = useMemo(() => allOptions(timeLabel, theme), [timeLabel, theme]);
 
   // The arrays are rebuilt only when the history changes.
   const charts = useMemo(
@@ -160,7 +170,12 @@ export function MetricsCharts({ history, timeLabel = DEFAULT_TIME_LABEL }: Metri
 
       <figure className="metrics-charts__chart">
         <h3>End-to-end latency</h3>
-        <UPlotChart options={options.latency} data={charts.latency} markers={charts.markers} />
+        <UPlotChart
+          options={options.latency}
+          data={charts.latency}
+          markers={charts.markers}
+          markerColours={options.markerColours}
+        />
         <figcaption>
           Successful requests only. A gap means nothing completed in that tick. Each server’s latency is capped at
           its timeout, and a retried request adds one second per retry, so a high, flat p99 means the system is
@@ -170,7 +185,12 @@ export function MetricsCharts({ history, timeLabel = DEFAULT_TIME_LABEL }: Metri
 
       <figure className="metrics-charts__chart">
         <h3>Error rate</h3>
-        <UPlotChart options={options.errorRate} data={charts.errorRate} markers={charts.markers} />
+        <UPlotChart
+          options={options.errorRate}
+          data={charts.errorRate}
+          markers={charts.markers}
+          markerColours={options.markerColours}
+        />
         <figcaption>
           Requests that failed for good, as a share of all that finished. A gap means nothing finished in that tick.
           Requests still queued or waiting to retry are not yet errors, so 0% does not by itself mean healthy.
@@ -179,7 +199,12 @@ export function MetricsCharts({ history, timeLabel = DEFAULT_TIME_LABEL }: Metri
 
       <figure className="metrics-charts__chart">
         <h3>Throughput</h3>
-        <UPlotChart options={options.throughput} data={charts.throughput} markers={charts.markers} />
+        <UPlotChart
+          options={options.throughput}
+          data={charts.throughput}
+          markers={charts.markers}
+          markerColours={options.markerColours}
+        />
         <figcaption>
           Offered by users, completed, failed and waiting to retry, in requests per second. Offered minus completed
           and failed is still queued or waiting to retry. Completed can exceed offered while a backlog drains.
@@ -188,7 +213,12 @@ export function MetricsCharts({ history, timeLabel = DEFAULT_TIME_LABEL }: Metri
 
       <figure className="metrics-charts__chart">
         <h3>Monthly cost (illustrative)</h3>
-        <UPlotChart options={options.cost} data={charts.cost} markers={charts.markers} />
+        <UPlotChart
+          options={options.cost}
+          data={charts.cost}
+          markers={charts.markers}
+          markerColours={options.markerColours}
+        />
         <figcaption>Illustrative prices, not quotes from a provider.</figcaption>
       </figure>
     </div>

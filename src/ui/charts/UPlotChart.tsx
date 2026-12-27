@@ -9,13 +9,18 @@ import uPlot from "uplot";
 import "uplot/dist/uPlot.min.css";
 
 import type { ChartData, ChartMarker } from "./chartData.ts";
-import { chartColours } from "./colours.ts";
 
 /** Used until the container has a measurable width (and in jsdom). */
 const FALLBACK_WIDTH = 600;
 
 /** One shared empty list, so the default does not change on every render. */
 const NO_MARKERS: readonly ChartMarker[] = [];
+
+/** The colours the marker lines are drawn in, by kind. */
+export interface MarkerColours {
+  readonly incident: string;
+  readonly choice: string;
+}
 
 export interface UPlotChartProps {
   /**
@@ -28,11 +33,17 @@ export interface UPlotChartProps {
   readonly data: ChartData;
   /** Drawn as vertical lines at their tick: dashed for incidents, dotted for choices. */
   readonly markers?: readonly ChartMarker[];
+  /**
+   * The markers' colours. Like the options, changing the object recreates
+   * the chart (the canvas keeps the colours it was drawn with), so pass a
+   * stable one.
+   */
+  readonly markerColours: MarkerColours;
   /** Plot height in CSS pixels. */
   readonly height?: number;
 }
 
-export function UPlotChart({ options, data, markers = NO_MARKERS, height = 200 }: UPlotChartProps) {
+export function UPlotChart({ options, data, markers = NO_MARKERS, markerColours, height = 200 }: UPlotChartProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<uPlot | null>(null);
   // The chart reads the latest data and markers through refs, so creating it
@@ -40,7 +51,8 @@ export function UPlotChart({ options, data, markers = NO_MARKERS, height = 200 }
   const dataRef = useRef(data);
   const markersRef = useRef(markers);
 
-  // Create the chart when the options or height change; destroy it on unmount.
+  // Create the chart when the options, marker colours or height change;
+  // destroy it on unmount.
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
@@ -51,7 +63,7 @@ export function UPlotChart({ options, data, markers = NO_MARKERS, height = 200 }
         ...options,
         width: width(),
         height,
-        plugins: [...(options.plugins ?? []), markersPlugin(() => markersRef.current)],
+        plugins: [...(options.plugins ?? []), markersPlugin(() => markersRef.current, markerColours)],
       },
       dataRef.current,
       container,
@@ -72,7 +84,7 @@ export function UPlotChart({ options, data, markers = NO_MARKERS, height = 200 }
       chart.destroy();
       chartRef.current = null;
     };
-  }, [options, height]);
+  }, [options, markerColours, height]);
 
   // New data (and with it, new markers): update the existing chart. setData
   // redraws, and the draw hook then reads the new markers.
@@ -89,7 +101,7 @@ export function UPlotChart({ options, data, markers = NO_MARKERS, height = 200 }
  * A uPlot plugin that draws a vertical line at each marker's tick, after the
  * series are drawn. Markers outside the visible x range are skipped.
  */
-function markersPlugin(getMarkers: () => readonly ChartMarker[]): uPlot.Plugin {
+function markersPlugin(getMarkers: () => readonly ChartMarker[], colours: MarkerColours): uPlot.Plugin {
   return {
     hooks: {
       draw: (chart) => {
@@ -104,7 +116,7 @@ function markersPlugin(getMarkers: () => readonly ChartMarker[]): uPlot.Plugin {
           if (x < bbox.left || x > bbox.left + bbox.width) continue;
 
           const isIncident = marker.kind === "incident";
-          ctx.strokeStyle = isIncident ? chartColours.incident : chartColours.choice;
+          ctx.strokeStyle = isIncident ? colours.incident : colours.choice;
           ctx.setLineDash((isIncident ? [6, 4] : [2, 3]).map((length) => length * ratio));
           ctx.beginPath();
           ctx.moveTo(x, bbox.top);

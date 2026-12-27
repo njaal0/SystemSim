@@ -1,6 +1,6 @@
-// The app shell: header, scenario picker and intro, playback controls, the
-// architecture diagram, the choices, the event log and the graphs, all fed
-// from one usePlayback state. Cold cache loads on start, because it goes
+// The app shell: header (with the theme switch), scenario picker and intro,
+// playback controls, the architecture diagram, the choices, the event log
+// and the graphs, all fed from one usePlayback state. Cold cache loads on start, because it goes
 // wrong fastest.
 //
 // The run summary (debrief/RunDebrief.tsx) opens by itself when a run
@@ -25,6 +25,10 @@
 // The page sets its own document.title, and the simulator gets back the
 // title the document started with (index.html's).
 // ADR 0005 decision 9.
+//
+// The theme (theme.ts) also lives here: the header's toggle changes it, and
+// the graphs take it as a prop, because they draw on a canvas and cannot
+// follow the CSS custom properties by themselves.
 
 import { useEffect, useRef, useState } from "react";
 
@@ -38,6 +42,8 @@ import { EventLog } from "./EventLog.tsx";
 import { usePlayback } from "./playback/index.ts";
 import { ScenarioIntro } from "./ScenarioIntro.tsx";
 import { ScenarioPicker } from "./ScenarioPicker.tsx";
+import { useTheme } from "./theme.ts";
+import { ThemeToggle } from "./ThemeToggle.tsx";
 import { ASSUMPTIONS_HASH, useView } from "./view.ts";
 import { getScenario, scenarios } from "../scenarios/index.ts";
 import "./tokens.css";
@@ -53,6 +59,7 @@ type ReturnTarget = "header" | "intro" | "summary";
 
 export function App() {
   const playback = usePlayback(scenarios[0]?.data);
+  const [theme, setTheme] = useTheme();
   const { state } = playback;
   const { scenario, simState, history, status } = state;
   const entry = scenario === null ? undefined : getScenario(scenario.id);
@@ -126,6 +133,7 @@ export function App() {
           <a href={SOURCE_URL}>Source on GitHub</a>
           <a href={WEBSITE_URL}>Njål Nordal</a>
         </nav>
+        <ThemeToggle theme={theme} onChange={setTheme} />
       </header>
 
       {view === "assumptions" ? (
@@ -177,9 +185,9 @@ export function App() {
           <section className="app__panel app__metrics" aria-labelledby="metrics-heading">
             <h2 id="metrics-heading">Metrics</h2>
             {timeLabel === undefined ? (
-              <MetricsCharts history={history} />
+              <MetricsCharts history={history} theme={theme} />
             ) : (
-              <MetricsCharts history={history} timeLabel={timeLabel} />
+              <MetricsCharts history={history} timeLabel={timeLabel} theme={theme} />
             )}
           </section>
         </main>

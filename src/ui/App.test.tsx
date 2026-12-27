@@ -9,6 +9,7 @@ import { rankingWordsIn } from "./debrief/rankingWords.ts";
 import { summariseRun, type RunSummary } from "./debrief/summary.ts";
 import { TIMER_INTERVAL_MS } from "./playback/index.ts";
 import { runScenario } from "./testRuns.ts";
+import { THEME_STORAGE_KEY, themes } from "./tokens.ts";
 import { ASSUMPTIONS_HASH } from "./view.ts";
 
 // jsdom has no canvas, so uPlot is replaced with a fake that draws nothing
@@ -160,6 +161,44 @@ describe("App", () => {
       "https://github.com/njaal0/SystemSim",
     );
     expect(screen.getByRole("link", { name: "Njål Nordal" }).getAttribute("href")).toBe("https://njaalnordal.no");
+  });
+
+  describe("theme", () => {
+    beforeEach(() => {
+      localStorage.clear();
+      delete document.documentElement.dataset["theme"];
+    });
+
+    it("opens dark, and the header's toggle switches to light and back, remembered and passed to the graphs", () => {
+      render(<App />);
+      const toggle = within(screen.getByRole("banner")).getByRole("button", { name: "Dark theme" });
+      expect(document.documentElement.dataset["theme"]).toBe("dark");
+      expect(toggle.getAttribute("aria-pressed")).toBe("true");
+      expect(toggle.title).toBe("Switch to light theme");
+
+      fireEvent.click(toggle);
+
+      expect(document.documentElement.dataset["theme"]).toBe("light");
+      expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe("light");
+      expect(toggle.getAttribute("aria-pressed")).toBe("false");
+      expect(toggle.title).toBe("Switch to dark theme");
+      const latency = uPlotMock.constructor.mock.calls.at(-4) as unknown as [uPlot.Options];
+      expect(latency[0].series[1]?.stroke).toBe(themes.light.accent);
+
+      fireEvent.click(toggle);
+
+      expect(document.documentElement.dataset["theme"]).toBe("dark");
+      expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe("dark");
+      expect(toggle.getAttribute("aria-pressed")).toBe("true");
+    });
+
+    it("starts in the remembered theme", () => {
+      localStorage.setItem(THEME_STORAGE_KEY, "light");
+      render(<App />);
+
+      expect(document.documentElement.dataset["theme"]).toBe("light");
+      expect(screen.getByRole("button", { name: "Dark theme", pressed: false })).toBeDefined();
+    });
   });
 
   it("loads Cold cache on start at tick 0 and shows the panels", () => {

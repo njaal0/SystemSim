@@ -1,5 +1,6 @@
-/* App shell layout. Clean and light: white panels on a very light page, one
-   accent colour. Every value comes from the design tokens in tokens.css.
+/* App shell layout. Panels on a slightly different page colour, one accent
+   colour, in a dark theme (the default) or a light one. Every value comes
+   from the design tokens in tokens.css, which switch with the theme.
    Below 1024 px (phones and tablets): one column, every panel stacked in the
    order picker, intro, controls, diagram, choices, events, metrics, so the
    diagram is right below the controls that drive it. The DOM follows the
@@ -128,6 +129,26 @@ body {
 
 .app__links a:hover {
   color: var(--colour-accent-hover);
+}
+
+/* The theme switch, after the links: a square icon button. */
+.app .theme-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  align-self: center;
+  width: 2.25rem;
+  padding: 0;
+  color: var(--colour-text-muted);
+}
+
+.app .theme-toggle:hover {
+  color: var(--colour-text);
+}
+
+.theme-toggle__icon {
+  width: 1.125rem;
+  height: 1.125rem;
 }
 
 /* Grid */

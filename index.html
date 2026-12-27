@@ -11,8 +11,24 @@
     <link rel="canonical" href="https://systemsim.njaalnordal.no/" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />
-    <!-- colours.background in src/ui/tokens.ts -->
-    <meta name="theme-color" content="#f6f8fa" />
+    <!-- The dark theme's background in src/ui/tokens.ts; the script below and
+         src/ui/theme.ts change it to the light one when the theme is light. -->
+    <meta name="theme-color" content="#0b0f14" />
+    <!-- Sets the theme before anything paints, so a visitor who chose light
+         never sees a dark flash first. Dark unless "light" is stored. It
+         comes after the theme-color tag, which it changes too, and before the
+         app's script and stylesheets. The key is THEME_STORAGE_KEY and the
+         colour the light background in src/ui/tokens.ts; src/ui/theme.ts
+         takes over once the app runs. localStorage can throw in private
+         modes. -->
+    <script>
+      try {
+        if (localStorage.getItem("systemsim-theme") === "light") {
+          document.documentElement.dataset.theme = "light";
+          document.querySelector('meta[name="theme-color"]').setAttribute("content", "#f6f8fa");
+        }
+      } catch {}
+    </script>
 
     <!-- Share previews. Crawlers need absolute image URLs. -->
     <meta property="og:type" content="website" />

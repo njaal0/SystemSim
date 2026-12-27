@@ -7,7 +7,7 @@ import path from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { colours } from "../src/ui/tokens.ts";
+import { DEFAULT_THEME, THEME_STORAGE_KEY, themes } from "../src/ui/tokens.ts";
 
 const repoRoot = path.resolve(import.meta.dirname, "..");
 const html = fs.readFileSync(path.join(repoRoot, "index.html"), "utf8");
@@ -83,8 +83,24 @@ describe("index.html share metadata", () => {
     expect(meta("twitter:image")).toBe(IMAGE_URL);
   });
 
-  it("takes its theme colour from the design tokens", () => {
-    expect(meta("theme-color")).toBe(colours.background);
+  it("takes its theme colour from the default (dark) theme's tokens", () => {
+    expect(DEFAULT_THEME).toBe("dark");
+    expect(meta("theme-color")).toBe(themes.dark.background);
+  });
+
+  it("sets the remembered theme before the first paint, with the same storage key as the app", () => {
+    const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(([, body = ""]) => body);
+    expect(scripts).toHaveLength(1);
+    const [script = ""] = scripts;
+    expect(script).toContain(`localStorage.getItem("${THEME_STORAGE_KEY}")`);
+    expect(script).toContain('=== "light"');
+    // It also sets the browser's UI colour, to the light background in tokens.ts.
+    expect(script).toContain(`"${themes.light.background}"`);
+    // In <head>, after the theme-color tag it changes and before the app (and
+    // the stylesheets the build adds with it).
+    expect(html.indexOf("<script>")).toBeGreaterThan(html.indexOf('<meta name="theme-color"'));
+    expect(html.indexOf("<script>")).toBeLessThan(html.indexOf("</head>"));
+    expect(html.indexOf("<script>")).toBeLessThan(html.indexOf('<script type="module"'));
   });
 
   it("links an SVG favicon and a PNG fallback that exist in public/", () => {

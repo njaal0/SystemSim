@@ -3,8 +3,10 @@ import { afterEach } from "vitest";
 
 // Testing Library only unmounts automatically when Vitest globals are on.
 // They are off here, so unmount rendered components after every UI test.
+// Also forget a stored theme, so no test starts in the theme another left.
 afterEach(() => {
   cleanup();
+  localStorage.clear();
 });
 
 // jsdom has HTMLDialogElement and its `open` attribute, but not showModal or
