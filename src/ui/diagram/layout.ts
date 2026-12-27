@@ -13,9 +13,31 @@
 // would cross the boxes in between, so it arcs above the whole row instead,
 // and the layout leaves room for it at the top.
 
-/** Size of a node box, in SVG units. */
+/**
+ * The text inside a node box, in SVG units (shared with ArchitectureDiagram,
+ * which draws line n at baseline NODE_FIRST_BASELINE + n × NODE_LINE_HEIGHT).
+ * Type, id, capacity, health, load and arrivals: one line each.
+ */
+export const NODE_LINE_COUNT = 6;
+export const NODE_LINE_HEIGHT = 17;
+export const NODE_FIRST_BASELINE = 22;
+/** Room below the last baseline for descenders (13 px text) before the gap above the load bar. */
+export const NODE_TEXT_DESCENT = 4;
+/** Gap between the text and the load bar. */
+export const NODE_BAR_GAP = 3;
+/** Height of the load bar along the bottom, and its inset from the box's edges. */
+export const NODE_BAR_HEIGHT = 6;
+export const NODE_BAR_INSET = 1;
+
+/** Size of a node box, in SVG units: its lines of text, then the load bar. */
 export const NODE_WIDTH = 160;
-export const NODE_HEIGHT = 104;
+export const NODE_HEIGHT =
+  NODE_FIRST_BASELINE +
+  (NODE_LINE_COUNT - 1) * NODE_LINE_HEIGHT +
+  NODE_TEXT_DESCENT +
+  NODE_BAR_GAP +
+  NODE_BAR_HEIGHT +
+  NODE_BAR_INSET;
 /** Room between columns, wide enough for an edge's flow labels ("+ 9,999 retries"). */
 export const COLUMN_GAP = 112;
 export const ROW_GAP = 24;

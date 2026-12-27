@@ -40,6 +40,44 @@ function eventLog(): HTMLElement {
   return screen.getByRole("region", { name: "Events" });
 }
 
+function choicesPanel(): HTMLElement {
+  return screen.getByRole("region", { name: "Your choices" });
+}
+
+function choiceButton(name: string): HTMLElement {
+  return within(choicesPanel()).getByRole("button", { name });
+}
+
+function choose(name: string): void {
+  fireEvent.click(choiceButton(name));
+}
+
+/** The texts of a labelled list in the choices panel, or [] if it is not shown. */
+function choiceList(name: "Pending" | "Choices made"): string[] {
+  const list = within(choicesPanel()).queryByRole("list", { name });
+  return list === null ? [] : within(list).getAllByRole("listitem").map((item) => item.textContent);
+}
+
+/** The event log's entries, oldest first, as "Tick n kind text". */
+function logLines(): string[] {
+  return within(eventLog())
+    .queryAllByRole("listitem")
+    .map((item) => [...item.children].map((child) => child.textContent).join(" "))
+    .reverse();
+}
+
+/**
+ * Whether the diagram shows the node as overloaded. The class (colour) and
+ * the visible "overloaded" text must agree, so one call checks both ways.
+ */
+function isOverloadedNode(id: string): boolean {
+  const node = diagramNode(id);
+  const byClass = node.classList.contains("diagram-node--overloaded");
+  const byText = (node.textContent ?? "").includes("overloaded");
+  if (byClass !== byText) throw new Error(`node ${id}: overloaded class is ${String(byClass)}, text is ${String(byText)}`);
+  return byClass;
+}
+
 /** Play/Pause, Step and Reset use aria-disabled so they keep focus. */
 function isDisabled(element: HTMLElement): boolean {
   return element.getAttribute("aria-disabled") === "true";
@@ -53,6 +91,16 @@ function diagramNode(id: string): Element {
   const element = screen.getByRole("img", { name: "Architecture diagram" }).querySelector(`[data-node-id="${id}"]`);
   if (element === null) throw new Error(`node ${id} not rendered`);
   return element;
+}
+
+/** The capacity line on a diagram node, e.g. "4 servers". */
+function capacityLine(id: string): string | null {
+  return diagramNode(id).querySelector(".diagram-node__capacity")?.textContent ?? null;
+}
+
+/** Whether the diagram has drawn a node with this id. */
+function hasDiagramNode(id: string): boolean {
+  return screen.getByRole("img", { name: "Architecture diagram" }).querySelector(`[data-node-id="${id}"]`) !== null;
 }
 
 /** The x values (ticks) each chart was last given, at creation or by setData. */
@@ -110,7 +158,7 @@ describe("App", () => {
     expect(screen.getByText(ticksRun(0, 300))).toBeDefined();
     expect(button("Cold cache").getAttribute("aria-pressed")).toBe("true");
     expect(button("Growing pains").getAttribute("aria-pressed")).toBe("false");
-    for (const name of ["Scenario", "Playback", "Architecture", "Events", "Metrics"]) {
+    for (const name of ["Scenario", "About Cold cache", "Playback", "Your choices", "Architecture", "Events", "Metrics"]) {
       expect(screen.getByRole("heading", { level: 2, name })).toBeDefined();
     }
     expect(screen.getByRole("heading", { level: 3, name: "End-to-end latency" })).toBeDefined();
@@ -281,6 +329,17 @@ describe("App", () => {
     }
   });
 
+  it("every choice is a button named by its label, in scenario order", () => {
+    render(<App />);
+    const names = ["Upgrade the database server", "Add an app server"];
+
+    const panel = within(choicesPanel());
+    const buttons = panel.getAllByRole("button");
+    expect(buttons.map((element) => element.tagName)).toEqual(names.map(() => "BUTTON"));
+    const positions = names.map((name) => buttons.indexOf(panel.getByRole("button", { name })));
+    expect(positions).toEqual(names.map((_, index) => index));
+  });
+
   it("keeps focus on Reset after activating it, although Reset is then disabled", () => {
     render(<App />);
     click("Step one tick", 5);
@@ -324,5 +383,324 @@ describe("App", () => {
 
     expect(screen.getByText(ticksRun(5, 300))).toBeDefined();
     expect(button("Cold cache").getAttribute("aria-pressed")).toBe("true");
+  });
+
+  describe("intro", () => {
+    it("shows Cold cache's intro on start and Growing pains' after switching", () => {
+      render(<App />);
+
+      const intro = () => screen.getByRole("region", { name: /^About / });
+      expect(within(intro()).getByRole("heading", { level: 2 }).textContent).toBe("About Cold cache");
+      expect(intro().textContent).toMatch(/tick 60/);
+      expect(intro().textContent).toMatch(/illustrative/);
+      expect(within(intro()).getByText(/^When the cache fails, watch the database/).textContent).toMatch(
+        /^What to watch: When the cache fails/,
+      );
+
+      click("Growing pains");
+
+      expect(within(intro()).getByRole("heading", { level: 2 }).textContent).toBe("About Growing pains");
+      expect(intro().textContent).toMatch(/twentyfold/);
+      expect(intro().textContent).toMatch(/600 ticks stand for about 6 months/);
+      expect(intro().textContent).not.toMatch(/tick 60/);
+      expect(within(intro()).getByText(/^Watch the database’s utilisation/).textContent).toMatch(/^What to watch: /);
+    });
+  });
+
+  describe("choices", () => {
+    it("lists Growing pains' four choices with their labels and descriptions", () => {
+      render(<App />);
+      click("Growing pains");
+
+      const panel = within(choicesPanel());
+      const expected: Array<[string, RegExp]> = [
+        ["Add an app server", /^Run one more instance of the application/],
+        ["Add a database index", /^Index the columns the shop searches by/],
+        ["Add a cache", /^Keep popular reads in memory/],
+        ["Upgrade the database server", /^Move the database to a bigger server/],
+      ];
+      expect(panel.getAllByRole("button")).toHaveLength(4);
+      for (const [name, description] of expected) {
+        const element = panel.getByRole("button", { name, description });
+        expect(isDisabled(element)).toBe(false);
+        // The description is visible text, not only an attribute.
+        const describedBy = element.getAttribute("aria-describedby") ?? "";
+        expect(document.getElementById(describedBy)?.textContent).toMatch(description);
+      }
+      expect(panel.queryByText("Not available now")).toBeNull();
+      expect(choiceList("Choices made")).toEqual([]);
+      expect(panel.getByText("None yet.")).toBeDefined();
+    });
+
+    it("while paused, a choice is pending without moving time, and the next step applies it", () => {
+      render(<App />);
+      click("Growing pains");
+      click("Step one tick", 5);
+
+      choose("Add a database index");
+
+      expect(screen.getByText(new RegExp(ticksRun(5, 600)))).toBeDefined();
+      expect(choiceList("Pending")).toEqual(["Add a database index: applies at the next tick"]);
+      expect(within(choicesPanel()).getByText("Step or play to apply it.")).toBeDefined();
+      // The live region announces one sentence, not the whole visible list.
+      const status = within(choicesPanel()).getByRole("status");
+      expect(status.textContent).toBe("Add a database index will apply at the next tick.");
+      expect(within(status).queryByRole("list")).toBeNull();
+      expect(logLines()).toEqual([]);
+
+      click("Step one tick");
+
+      expect(screen.getByText(new RegExp(ticksRun(6, 600)))).toBeDefined();
+      expect(logLines()).toEqual([
+        "Tick 5 choice Add a database index",
+        "Tick 5 note Every write must also update the index, so writes get slightly slower.",
+        "Tick 5 note The index takes up extra storage.",
+      ]);
+      expect(choiceList("Choices made")).toEqual(["Tick 5: Add a database index"]);
+      expect(choiceList("Pending")).toEqual([]);
+      expect(within(choicesPanel()).queryByText(/Step or play to apply/)).toBeNull();
+      // The choice is a marker line at its tick on every chart. The last four
+      // charts are Growing pains'; the first four were Cold cache's.
+      expect(uPlotMock.instances).toHaveLength(8);
+      expect(markerLines().slice(-4)).toEqual(Array.from({ length: 4 }, () => [5]));
+    });
+
+    it("the diagram shows what a choice changed: a cache node, or one more app server", () => {
+      render(<App />);
+      click("Growing pains");
+      click("Step one tick");
+      expect(hasDiagramNode("cache")).toBe(false);
+      expect(capacityLine("app")).toBe("4 servers");
+
+      choose("Add a cache");
+      click("Step one tick");
+
+      expect(hasDiagramNode("cache")).toBe(true);
+      // Added at tick 1, it starts empty: it answered nothing in its first tick.
+      expect(capacityLine("cache")).toMatch(/^answers 0%, \d+% warm$/);
+
+      choose("Add an app server");
+      click("Step one tick");
+
+      expect(capacityLine("app")).toBe("5 servers");
+      expect(choiceList("Choices made")).toEqual(["Tick 1: Add a cache", "Tick 2: Add an app server"]);
+    });
+
+    it("a pending choice cannot be queued twice: it says Pending and the engine rejects nothing", () => {
+      render(<App />);
+      click("Growing pains");
+      click("Step one tick", 5);
+
+      choose("Add a cache");
+      const addCache = choiceButton("Add a cache");
+      expect(isDisabled(addCache)).toBe(true);
+      expect(within(choicesPanel()).getByRole("button", { name: "Add a cache", description: /Pending/ })).toBe(addCache);
+      expect(within(choicesPanel()).queryByText("Not available now")).toBeNull();
+
+      // A double-click, or a second click while paused.
+      choose("Add a cache");
+      expect(choiceList("Pending")).toEqual(["Add a cache: applies at the next tick"]);
+
+      click("Step one tick");
+
+      expect(logLines().filter((line) => / rejected /.test(line))).toEqual([]);
+      expect(choiceList("Choices made")).toEqual(["Tick 5: Add a cache"]);
+      expect(choiceList("Pending")).toEqual([]);
+    });
+
+    it("a second pending choice is announced on its own", () => {
+      render(<App />);
+      click("Growing pains");
+
+      choose("Add a database index");
+      choose("Add a cache");
+
+      expect(choiceList("Pending")).toEqual([
+        "Add a database index: applies at the next tick",
+        "Add a cache: applies at the next tick",
+      ]);
+      expect(within(choicesPanel()).getByRole("status").textContent).toBe("Add a cache will apply at the next tick.");
+      expect(within(choicesPanel()).getByText("Step or play to apply them.")).toBeDefined();
+    });
+
+    it("can be made before the first tick, and applies on the first step", () => {
+      render(<App />);
+      click("Growing pains");
+
+      choose("Add a cache");
+      expect(choiceList("Pending")).toEqual(["Add a cache: applies at the next tick"]);
+      expect(screen.getByText(new RegExp(ticksRun(0, 600)))).toBeDefined();
+
+      click("Step one tick");
+
+      expect(choiceList("Choices made")).toEqual(["Tick 0: Add a cache"]);
+    });
+
+    it("an unavailable choice says so and does nothing when clicked", () => {
+      render(<App />);
+      click("Growing pains");
+      choose("Add a cache");
+      click("Step one tick");
+
+      // There is a cache now, so the engine no longer offers another one.
+      const addCache = choiceButton("Add a cache");
+      expect(isDisabled(addCache)).toBe(true);
+      expect(within(choicesPanel()).getByRole("button", { name: "Add a cache", description: /Not available now/ })).toBe(
+        addCache,
+      );
+      expect(within(choicesPanel()).getAllByText("Not available now")).toHaveLength(1);
+
+      fireEvent.click(addCache);
+      expect(choiceList("Pending")).toEqual([]);
+      click("Step one tick");
+
+      expect(choiceList("Choices made")).toEqual(["Tick 0: Add a cache"]);
+      expect(logLines().filter((line) => / rejected /.test(line))).toEqual([]);
+    });
+
+    it("disables every choice once the run has finished", () => {
+      render(<App />);
+      click("Step one tick", 300);
+
+      const buttons = within(choicesPanel()).getAllByRole("button");
+      expect(buttons.map(isDisabled)).toEqual(buttons.map(() => true));
+
+      fireEvent.click(choiceButton("Upgrade the database server"));
+      expect(choiceList("Pending")).toEqual([]);
+    });
+
+    it("reset clears the choices made and pending", () => {
+      render(<App />);
+      click("Growing pains");
+      choose("Add a database index");
+      click("Step one tick");
+      choose("Add a cache");
+      expect(choiceList("Choices made")).toHaveLength(1);
+      expect(choiceList("Pending")).toHaveLength(1);
+
+      click("Reset");
+
+      expect(choiceList("Choices made")).toEqual([]);
+      expect(choiceList("Pending")).toEqual([]);
+      expect(isDisabled(choiceButton("Add a database index"))).toBe(false);
+    });
+
+    it("switching scenario clears the choices made and pending", () => {
+      render(<App />);
+      choose("Upgrade the database server");
+      click("Step one tick");
+      choose("Add an app server");
+      expect(choiceList("Choices made")).toEqual(["Tick 0: Upgrade the database server"]);
+      expect(choiceList("Pending")).toHaveLength(1);
+
+      click("Growing pains");
+
+      expect(choiceList("Choices made")).toEqual([]);
+      expect(choiceList("Pending")).toEqual([]);
+      expect(within(choicesPanel()).getAllByRole("button")).toHaveLength(4);
+    });
+
+    describe("while playing (fake timers)", () => {
+      beforeEach(() => {
+        vi.useFakeTimers();
+      });
+      afterEach(() => {
+        vi.useRealTimers();
+      });
+
+      it("applies on the next timer firing, with no extra step", () => {
+        render(<App />);
+        click("Growing pains");
+        click("Play");
+        act(() => {
+          vi.advanceTimersByTime(TIMER_INTERVAL_MS);
+        });
+        expect(screen.getByText(new RegExp(ticksRun(1, 600)))).toBeDefined();
+
+        choose("Add a cache");
+
+        expect(screen.getByText(new RegExp(ticksRun(1, 600)))).toBeDefined();
+        expect(choiceList("Pending")).toEqual(["Add a cache: applies at the next tick"]);
+        expect(within(choicesPanel()).queryByText(/Step or play to apply/)).toBeNull();
+
+        act(() => {
+          vi.advanceTimersByTime(TIMER_INTERVAL_MS);
+        });
+
+        expect(screen.getByText(new RegExp(ticksRun(2, 600)))).toBeDefined();
+        expect(choiceList("Choices made")).toEqual(["Tick 1: Add a cache"]);
+        expect(choiceList("Pending")).toEqual([]);
+      });
+    });
+  });
+
+  // The Growing pains story, through the page. The first case is the
+  // baseline: without a choice, the database is overloaded at ticks 130 and
+  // 200, so the other cases' checks at those ticks mean something. The same
+  // stories are checked headlessly, on end-to-end outcomes, in
+  // src/scenarios/scenarios.test.ts.
+  describe("Growing pains story", () => {
+    it("with no choice, the database is overloaded at ticks 130 and 200", () => {
+      render(<App />);
+      click("Growing pains");
+
+      click("Step one tick", 130);
+      expect(isOverloadedNode("db")).toBe(true);
+
+      click("Step one tick", 70);
+      expect(screen.getByText(new RegExp(ticksRun(200, 600)))).toBeDefined();
+      expect(isOverloadedNode("db")).toBe(true);
+      expect(choiceList("Choices made")).toEqual([]);
+    });
+
+    it("adding an app server at tick 200 leaves the database overloaded", () => {
+      render(<App />);
+      click("Growing pains");
+      click("Step one tick", 200);
+      expect(isOverloadedNode("db")).toBe(true);
+
+      choose("Add an app server");
+      click("Step one tick", 30);
+
+      expect(choiceList("Choices made")).toEqual(["Tick 200: Add an app server"]);
+      expect(isOverloadedNode("db")).toBe(true);
+    });
+
+    it("adding a cache at tick 20 keeps the database below 100% past the point where it would overload", () => {
+      render(<App />);
+      click("Growing pains");
+      click("Step one tick", 20);
+      choose("Add a cache");
+
+      let tick = 20;
+      for (const until of [130, 160, 200]) {
+        click("Step one tick", until - tick);
+        tick = until;
+        expect(screen.getByText(new RegExp(ticksRun(until, 600)))).toBeDefined();
+        expect(isOverloadedNode("db")).toBe(false);
+      }
+      expect(choiceList("Choices made")).toEqual(["Tick 20: Add a cache"]);
+    });
+
+    it("adding a cache at tick 200 brings the overloaded database back below 100%, once it has warmed up", () => {
+      // Recorded db utilisation: 1.51 at tick 200, 1.38 at 210, 1.00 at 236,
+      // 0.57 at 270. A cache added under load starts cold, so it takes a
+      // while; the check at 270 leaves a wide margin.
+      render(<App />);
+      click("Growing pains");
+      click("Step one tick", 200);
+      expect(isOverloadedNode("db")).toBe(true);
+
+      choose("Add a cache");
+      click("Step one tick", 11);
+      expect(screen.getByText(new RegExp(ticksRun(211, 600)))).toBeDefined();
+      expect(isOverloadedNode("db")).toBe(true);
+
+      click("Step one tick", 60);
+
+      expect(screen.getByText(new RegExp(ticksRun(271, 600)))).toBeDefined();
+      expect(choiceList("Choices made")).toEqual(["Tick 200: Add a cache"]);
+      expect(isOverloadedNode("db")).toBe(false);
+    });
   });
 });

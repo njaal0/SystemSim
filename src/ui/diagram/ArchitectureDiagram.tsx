@@ -1,13 +1,19 @@
 // The architecture diagram: the scenario's nodes as boxes in columns, with
 // arrows for the traffic between them. Plain SVG, laid out by layoutGraph.
 //
+// Each node shows its type, id, main capacity setting (e.g. "4 servers", or
+// for a cache the share of requests it answered, see capacity.ts), health,
+// load and arrivals, one per line. The line positions and box height come
+// from the constants in layout.ts.
+//
 // Visual encoding (each one also spelled out in text, not only by colour):
 // - Health: an up node has a solid border; a degraded node a dashed border;
 //   a down node is greyed out with a dashed border. The status is written on
 //   the node.
 // - Load: a bar along the bottom fills with utilisation. Above 100% the bar
 //   is full, the border is thick and the node says "overloaded". A node
-//   with no capacity says so instead of showing the engine's utilisation 0.
+//   with no capacity (down, or degraded to 0%) says "unavailable", in the
+//   box and to screen readers, instead of showing the engine's utilisation 0.
 // - Flow: an edge's stroke width grows with the rate it carries (first
 //   attempts plus retries), and its label gives both in requests per second,
 //   e.g. "1,000 rps + 565 retries", from the engine's per-edge metrics.
@@ -16,6 +22,7 @@ import { useId } from "react";
 
 import type { EdgeMetrics, SimState, TickMetrics } from "../../engine";
 import "./ArchitectureDiagram.css";
+import { capacityText } from "./capacity.ts";
 import { SMALLEST_SHOWN_RATE, formatRps } from "../format.ts";
 import {
   formatPercent,
@@ -27,7 +34,16 @@ import {
   typeLabel,
   type NodeHealth,
 } from "./labels.ts";
-import { ARROW_LENGTH, NODE_HEIGHT, NODE_WIDTH, layoutGraph } from "./layout.ts";
+import {
+  ARROW_LENGTH,
+  NODE_BAR_HEIGHT,
+  NODE_BAR_INSET,
+  NODE_FIRST_BASELINE,
+  NODE_HEIGHT,
+  NODE_LINE_HEIGHT,
+  NODE_WIDTH,
+  layoutGraph,
+} from "./layout.ts";
 
 export interface ArchitectureDiagramProps {
   /** The current simulation state: supplies the nodes, edges, entry and (before any tick) each node's health. */
@@ -39,11 +55,9 @@ export interface ArchitectureDiagramProps {
   readonly metrics?: TickMetrics | undefined;
 }
 
-const LINE_HEIGHT = 17;
 /** How far below an edge's first-attempts label its retries label sits, so the two clear the line between them. */
 const RETRIES_LABEL_OFFSET = 26;
 const TEXT_X = 10;
-const BAR_HEIGHT = 6;
 /** The SVG is never drawn smaller than this share of its natural size, so 13 px text stays at 11 px or more. */
 const MIN_SCALE = 0.85;
 /**
@@ -58,6 +72,10 @@ interface NodeView {
   readonly id: string;
   readonly type: string;
   readonly health: NodeHealth;
+  /** E.g. "4 servers"; undefined for a type with no capacity setting shown (the load balancer). */
+  readonly capacity: string | undefined;
+  /** The capacity as a phrase for screen readers, e.g. "answers 73% of requests and is warm". */
+  readonly capacityDescription: string | undefined;
   /** Undefined before the first tick. */
   readonly utilisation: number | undefined;
   readonly arrivalsRps: number | undefined;
@@ -79,12 +97,15 @@ export function ArchitectureDiagram({ state, metrics }: ArchitectureDiagramProps
   const views = new Map<string, NodeView>(
     state.nodes.map((node) => {
       const nodeMetrics = metrics?.nodes[node.id];
+      const capacity = capacityText(node, nodeMetrics);
       return [
         node.id,
         {
           id: node.id,
           type: node.type,
           health: nodeMetrics?.health ?? node.health,
+          capacity: capacity?.label,
+          capacityDescription: capacity?.description,
           utilisation: nodeMetrics?.utilisation,
           arrivalsRps: nodeMetrics?.arrivalsRps,
         },
@@ -185,7 +206,7 @@ export function ArchitectureDiagram({ state, metrics }: ArchitectureDiagramProps
           const classes = ["diagram-node", `diagram-node--${view.health.status}`];
           if (overloaded) classes.push("diagram-node--overloaded");
           const barShare = Math.min(1, Math.max(0, view.utilisation ?? 0));
-          const line = (n: number) => 22 + n * LINE_HEIGHT;
+          const line = (n: number) => NODE_FIRST_BASELINE + n * NODE_LINE_HEIGHT;
 
           return (
             <g
@@ -202,28 +223,33 @@ export function ArchitectureDiagram({ state, metrics }: ArchitectureDiagramProps
               <text x={TEXT_X} y={line(1)} className="diagram-node__id">
                 {shortId(view.id)}
               </text>
-              <text x={TEXT_X} y={line(2)} className="diagram-node__health">
+              {view.capacity !== undefined && (
+                <text x={TEXT_X} y={line(2)} className="diagram-node__capacity">
+                  {view.capacity}
+                </text>
+              )}
+              <text x={TEXT_X} y={line(3)} className="diagram-node__health">
                 {healthLabel(view.health)}
               </text>
-              <text x={TEXT_X} y={line(3)} className="diagram-node__load">
+              <text x={TEXT_X} y={line(4)} className="diagram-node__load">
                 {view.utilisation === undefined
                   ? "load: –"
                   : noCapacity
-                    ? "load: – (no capacity)"
+                    ? "load: – (unavailable)"
                     : overloaded
                     ? `${formatPercent(view.utilisation)} overloaded`
                     : `${formatPercent(view.utilisation)} busy`}
               </text>
-              <text x={TEXT_X} y={line(4)} className="diagram-node__arrivals">
+              <text x={TEXT_X} y={line(5)} className="diagram-node__arrivals">
                 {view.arrivalsRps === undefined ? "in: –" : `in: ${formatRps(view.arrivalsRps)}`}
               </text>
               {view.utilisation !== undefined && !noCapacity && (
                 <rect
                   className="diagram-node__bar"
-                  x={1}
-                  y={NODE_HEIGHT - BAR_HEIGHT - 1}
-                  width={(NODE_WIDTH - 2) * barShare}
-                  height={BAR_HEIGHT}
+                  x={NODE_BAR_INSET}
+                  y={NODE_HEIGHT - NODE_BAR_HEIGHT - NODE_BAR_INSET}
+                  width={(NODE_WIDTH - 2 * NODE_BAR_INSET) * barShare}
+                  height={NODE_BAR_HEIGHT}
                 />
               )}
             </g>
@@ -254,11 +280,15 @@ function describeFlow(flow: EdgeMetrics): string {
   return hasVisibleRetries(flow) ? `${first} plus ${formatRetries(flow.retryRps)}` : first;
 }
 
-/** One sentence per node for screen readers, e.g. "cache, Cache: down, no capacity, 950 rps arriving." */
+/**
+ * One sentence per node for screen readers, e.g.
+ * "cache, Cache: down, answers 0% of requests and is cold, unavailable, 950 rps arriving."
+ */
 function describeNode(view: NodeView): string {
   const parts = [healthLabel(view.health)];
+  if (view.capacityDescription !== undefined) parts.push(view.capacityDescription);
   if (view.utilisation !== undefined && hasNoCapacity(view.health)) {
-    parts.push("no capacity");
+    parts.push("unavailable");
   } else if (view.utilisation !== undefined) {
     parts.push(
       isOverloaded(view.utilisation)

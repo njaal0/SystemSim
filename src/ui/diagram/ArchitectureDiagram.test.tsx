@@ -3,6 +3,15 @@ import { describe, expect, it } from "vitest";
 
 import type { NodeMetrics, SimState, TickMetrics } from "../../engine";
 import { ArchitectureDiagram } from "./ArchitectureDiagram.tsx";
+import { warmthLabel } from "./capacity.ts";
+import {
+  NODE_BAR_GAP,
+  NODE_BAR_HEIGHT,
+  NODE_BAR_INSET,
+  NODE_HEIGHT,
+  NODE_LINE_COUNT,
+  NODE_TEXT_DESCENT,
+} from "./layout.ts";
 import { runScenario } from "../testRuns.ts";
 
 function edgeElement(container: HTMLElement, from: string, to: string): Element {
@@ -85,7 +94,7 @@ describe("ArchitectureDiagram", () => {
     const { container } = render(<ArchitectureDiagram state={state} metrics={metrics} />);
 
     const cache = nodeElement(container, "cache");
-    expect(cache.textContent).toContain("load: – (no capacity)");
+    expect(cache.textContent).toContain("load: – (unavailable)");
     expect(cache.textContent).not.toContain("busy");
     expect(cache.querySelector(".diagram-node__bar")).toBeNull();
   });
@@ -105,7 +114,7 @@ describe("ArchitectureDiagram", () => {
     expect(at(0.001).text).toContain("degraded (1% speed)");
     const stopped = at(0);
     expect(stopped.text).toContain("down");
-    expect(stopped.text).toContain("load: – (no capacity)");
+    expect(stopped.text).toContain("load: – (unavailable)");
   });
 
   it("labels each edge with the engine's flow, including retries during the cache outage", () => {
@@ -185,7 +194,27 @@ describe("ArchitectureDiagram", () => {
     const description = document.getElementById(descId)?.textContent ?? "";
     expect(description).toContain("cache, Cache: down");
     expect(description).toContain("lb, Load balancer: up");
-    expect(description).toMatch(/db, Database: up, (\d+% busy|overloaded at \d+%), [\d,.]+ rps arriving\./);
+    expect(description).toMatch(/db, Database: up, 2 cores, (\d+% busy|overloaded at \d+%), [\d,.]+ rps arriving\./);
+    expect(description).toContain("cache, Cache: down, answers 0% of requests and is cold, unavailable, ");
+    expect(description).not.toMatch(/Cache: [^.]*busy/);
+  });
+
+  it("keeps every line of text above the load bar", () => {
+    const { state, metrics } = coldCacheAt(10);
+    const { container } = render(<ArchitectureDiagram state={state} metrics={metrics} />);
+
+    const barTop = NODE_HEIGHT - NODE_BAR_HEIGHT - NODE_BAR_INSET;
+    for (const node of container.querySelectorAll(".diagram-node")) {
+      const lines = [...node.querySelectorAll(":scope > text")];
+      expect(lines.length).toBeLessThanOrEqual(NODE_LINE_COUNT);
+      for (const line of lines) {
+        expect(Number(line.getAttribute("y")) + NODE_TEXT_DESCENT + NODE_BAR_GAP).toBeLessThanOrEqual(barTop);
+      }
+      const bar = node.querySelector(".diagram-node__bar");
+      expect(Number(bar?.getAttribute("y"))).toBe(barTop);
+    }
+    // The cache shows all its lines, so the count is the real one.
+    expect(nodeElement(container, "cache").querySelectorAll(":scope > text")).toHaveLength(NODE_LINE_COUNT);
   });
 
   it("falls back to the raw type for an unknown component type", () => {
@@ -194,5 +223,166 @@ describe("ArchitectureDiagram", () => {
     const { container } = render(<ArchitectureDiagram state={renamed} />);
 
     expect(nodeElement(container, "db").textContent).toContain("queue");
+  });
+});
+
+describe("ArchitectureDiagram capacity", () => {
+  const choose = (choiceId: string) => ({ type: "choose", choiceId });
+
+  function capacityOf(state: SimState, id: string, metrics?: TickMetrics): string | null {
+    const { container, unmount } = render(<ArchitectureDiagram state={state} metrics={metrics} />);
+    const text = nodeElement(container, id).querySelector(".diagram-node__capacity")?.textContent ?? null;
+    unmount();
+    return text;
+  }
+
+  /** The cache's warmth in a state, as the engine holds it. */
+  function cacheWarmth(state: SimState): number {
+    const warmth = (state.nodes.find((n) => n.id === "cache")?.state as { warmth?: unknown } | undefined)?.warmth;
+    if (typeof warmth !== "number") throw new Error("no cache warmth");
+    return warmth;
+  }
+
+  /** The share the engine's metrics say the cache answered: (served − forwarded) / served. */
+  function engineAnswered(metrics: TickMetrics | undefined): number {
+    const cache = metrics?.nodes.cache;
+    if (cache === undefined) throw new Error("no cache metrics");
+    return (cache.servedRps - cache.forwardedRps) / cache.servedRps;
+  }
+
+  /** "answers 73%, warm" → 0.73. */
+  function answeredShown(label: string | null): number {
+    const match = /^answers (\d+)%/.exec(label ?? "");
+    if (match === null) throw new Error(`no answered share in ${String(label)}`);
+    return Number(match[1]) / 100;
+  }
+
+  /** "answers 31%, 35% warm" → 0.35, "cold" → 0, "warm" → 1. */
+  function warmthShown(label: string | null): number {
+    if (label?.endsWith(", cold") === true) return 0;
+    if (label?.endsWith(", warm") === true) return 1;
+    const match = /, (\d+)% warm$/.exec(label ?? "");
+    if (match === null) throw new Error(`no warmth in ${String(label)}`);
+    return Number(match[1]) / 100;
+  }
+
+  /** The x of a node box, from its transform. */
+  function nodeX(container: HTMLElement, id: string): number {
+    const match = /translate\(([\d.]+) /.exec(nodeElement(container, id).getAttribute("transform") ?? "");
+    if (match === null) throw new Error(`no position for ${id}`);
+    return Number(match[1]);
+  }
+
+  describe("in Growing pains", () => {
+    it("shows the starting app servers and database cores, and nothing for the load balancer", () => {
+      const { state } = runScenario("growing-pains");
+      const { container } = render(<ArchitectureDiagram state={state} />);
+
+      expect(nodeElement(container, "app").querySelector(".diagram-node__capacity")?.textContent).toBe("4 servers");
+      expect(nodeElement(container, "db").querySelector(".diagram-node__capacity")?.textContent).toBe("2 cores");
+      expect(nodeElement(container, "lb").querySelector(".diagram-node__capacity")).toBeNull();
+    });
+
+    it("counts one more app server after addAppServer", () => {
+      const before = runScenario("growing-pains", 1);
+      const after = runScenario("growing-pains", 1, [choose("addAppServer")]);
+      const servers = (state: SimState) => (state.nodes.find((n) => n.id === "app")?.config as { servers: number }).servers;
+      expect(servers(after.state)).toBe(servers(before.state) + 1);
+
+      expect(capacityOf(before.state, "app", before.metrics)).toBe("4 servers");
+      expect(capacityOf(after.state, "app", after.metrics)).toBe("5 servers");
+      expect(capacityOf(after.state, "db", after.metrics)).toBe("2 cores");
+    });
+
+    it("doubles the database cores after upgradeDatabase", () => {
+      const after = runScenario("growing-pains", 1, [choose("upgradeDatabase")]);
+
+      expect(capacityOf(after.state, "db", after.metrics)).toBe("4 cores");
+      expect(capacityOf(after.state, "app", after.metrics)).toBe("4 servers");
+    });
+
+    it("adds a cold cache between the app servers and the database after addCache, which then warms up", () => {
+      const before = runScenario("growing-pains", 10);
+      const added = runScenario("growing-pains", 11, [choose("addCache")], 10);
+      const { container } = render(<ArchitectureDiagram state={added.state} metrics={added.metrics} />);
+
+      expect(container.querySelectorAll(".diagram-node")).toHaveLength(before.state.nodes.length + 1);
+      const cache = nodeElement(container, "cache");
+      expect(cache.textContent).toContain("Cache");
+      expect(container.querySelector('.diagram-edge[data-from="app"][data-to="cache"]')).not.toBeNull();
+      expect(container.querySelector('.diagram-edge[data-from="cache"][data-to="db"]')).not.toBeNull();
+      expect(container.querySelector('.diagram-edge[data-from="app"][data-to="db"]')).toBeNull();
+      expect(nodeX(container, "cache")).toBeGreaterThan(nodeX(container, "app"));
+      expect(nodeX(container, "cache")).toBeLessThan(nodeX(container, "db"));
+
+      // It starts empty: in its first tick it answered nothing, and it has
+      // warmed by one tick's worth.
+      const first = cache.querySelector(".diagram-node__capacity")?.textContent ?? null;
+      expect(first).toBe(`answers 0%, ${warmthLabel(cacheWarmth(added.state))}`);
+      expect(warmthShown(first)).toBeLessThanOrEqual(0.05);
+
+      // A few dozen ticks later it is clearly warmer, but not yet full, and
+      // it answers a clearly larger share, as the engine measured it.
+      const later = runScenario("growing-pains", 41, [choose("addCache")], 10);
+      const laterLabel = capacityOf(later.state, "cache", later.metrics);
+      const laterWarmth = warmthShown(laterLabel);
+      expect(laterWarmth).toBeGreaterThan(warmthShown(first) + 0.2);
+      expect(laterWarmth).toBeLessThan(1);
+      expect(answeredShown(laterLabel)).toBeGreaterThan(answeredShown(first) + 0.1);
+      expect(answeredShown(laterLabel)).toBeCloseTo(engineAnswered(later.metrics), 2);
+
+      // And more again later still.
+      const warmer = runScenario("growing-pains", 71, [choose("addCache")], 10);
+      expect(answeredShown(capacityOf(warmer.state, "cache", warmer.metrics))).toBeGreaterThan(answeredShown(laterLabel));
+    });
+  });
+
+  describe("in Cold cache", () => {
+    it("shows a dash for what the cache answers before the first tick, as there is nothing measured yet", () => {
+      const { state } = runScenario("cold-cache");
+      expect(capacityOf(state, "cache")).toBe("answers –, warm");
+      expect(capacityOf(state, "app")).toBe("6 servers");
+      expect(capacityOf(state, "db")).toBe("2 cores");
+    });
+
+    it("shows the share of requests the warm cache answered, as the engine measured it", () => {
+      const { state, metrics } = coldCacheAt(30);
+      const expected = engineAnswered(metrics);
+      expect(expected).toBeGreaterThan(0.7);
+      expect(expected).toBeLessThan(0.75);
+      expect(capacityOf(state, "cache", metrics)).toBe(`answers ${Math.round(expected * 100)}%, warm`);
+    });
+
+    it("shows a dash when the cache's metrics are zero or malformed", () => {
+      const { state, metrics } = coldCacheAt(30);
+      expect(capacityOf(state, "cache", withNode(metrics, "cache", { servedRps: 0, forwardedRps: 0 }))).toBe(
+        "answers –, warm",
+      );
+      expect(capacityOf(state, "cache", withNode(metrics, "cache", { servedRps: Number.NaN }))).toBe("answers –, warm");
+      expect(capacityOf(state, "cache", withNode(metrics, "cache", { forwardedRps: 1e9 }))).toBe("answers 0%, warm");
+    });
+
+    it("shows the cache down and cold after the crash at tick 60, then warming after it is back at tick 120", () => {
+      const crashed = coldCacheAt(61);
+      const { container, unmount } = render(<ArchitectureDiagram state={crashed.state} metrics={crashed.metrics} />);
+      const cache = nodeElement(container, "cache");
+      expect(cache.querySelector(".diagram-node__health")?.textContent).toBe("down");
+      expect(cache.querySelector(".diagram-node__capacity")?.textContent).toBe("answers 0%, cold");
+      unmount();
+
+      // Still down and cold just before it comes back.
+      const justBefore = coldCacheAt(120);
+      expect(capacityOf(justBefore.state, "cache", justBefore.metrics)).toBe("answers 0%, cold");
+
+      // Back up on tick 120, empty: one tick of warming.
+      const back = coldCacheAt(121);
+      const backLabel = capacityOf(back.state, "cache", back.metrics);
+      expect(back.metrics.nodes.cache?.health.status).toBe("up");
+      expect(warmthShown(backLabel)).toBeGreaterThan(0);
+      expect(backLabel).toBe(`answers 0%, ${warmthLabel(cacheWarmth(back.state))}`);
+
+      const warming = coldCacheAt(150);
+      expect(warmthShown(capacityOf(warming.state, "cache", warming.metrics))).toBeGreaterThan(warmthShown(backLabel));
+    });
   });
 });

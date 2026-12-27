@@ -78,9 +78,9 @@ src/
 
 | Path | Role |
 |---|---|
-| `App.tsx`, `Controls.tsx`, `ScenarioPicker.tsx`, `EventLog.tsx`, `App.css` | The page: header and links, scenario picker, playback controls, event log; stacks into one column below 768 px |
+| `App.tsx`, `Controls.tsx`, `ScenarioPicker.tsx`, `ScenarioIntro.tsx`, `ChoicesPanel.tsx`, `EventLog.tsx`, `App.css` | The page: header and links, scenario picker and intro, playback controls, the choices panel (queued, pending and made choices), event log; stacks into one column below 768 px, with the diagram right below the controls |
 | `playback/` | A pure reducer over `handle()` and the `usePlayback` hook: a 333 ms timer, 1× = 3 ticks per second, up to 8×. Choices are queued and apply at the start of the next tick |
-| `diagram/` | Layered SVG layout and the architecture diagram: health, load, arrivals, and first attempts plus retries on each edge (`TickMetrics.edges`) |
+| `diagram/` | Layered SVG layout and the architecture diagram: health, load, arrivals, capacity (servers, cores, the share of requests a cache answered and its warmth), and first attempts plus retries on each edge (`TickMetrics.edges`) |
 | `charts/` | uPlot graphs: latency with the 500 ms target, error rate, throughput including requests waiting to retry, illustrative cost, with incident and choice markers |
 
 **Extension points.**
@@ -93,6 +93,7 @@ src/
 - `docs/design/engine-interfaces.md`: the scenario format, the component contract, operations and the message API, kept in step with the code.
 - `docs/design/step-1-engine-tasks.md`: the step 1 task list and the playback assumption (3 ticks per second).
 - `docs/design/step-2-ui-tasks.md`: the step 2 task list and its done checks.
+- `docs/design/step-3-ui-tasks.md`: the step 3 task list and its done checks.
 
 ## Scenarios
 
@@ -109,9 +110,9 @@ Build order:
 
 1. **Engine and tests, no UI:** done. Tasks are in `docs/design/step-1-engine-tasks.md`. Scenario and graph sizes are capped in `src/engine/scenario/limits.ts`, so no input can run the engine out of memory or into a hang.
 2. **Diagram and graphs:** done. Tasks are in `docs/design/step-2-ui-tasks.md`.
-3. Growing pains in the UI.
+3. **Growing pains in the UI:** done. Tasks are in `docs/design/step-3-ui-tasks.md`. Scenario intros live in `src/scenarios/index.ts` as UI text, outside the engine's scenario format.
 4. Cold cache in the UI.
-5. Debriefs, the assumptions page, README, deployment, and share metadata (title, description, preview image).
+5. A visual design pass to modernise the UI, then debriefs, the assumptions page, README with screenshots, deployment, and share metadata (title, description, preview image). The design pass comes first so the screenshots and the public site show the finished look.
 6. Side-by-side comparison.
 7. More scenarios: ticket release (sudden spike), retry storm, premature microservices.
 
@@ -138,6 +139,7 @@ Build order:
 ## Known follow-ups
 
 - **Wasted work and retry storms.** Timed-out work currently costs the server nothing, so retries add load and slow recovery but cannot cause a retry storm. This must be modelled before the retry-storm scenario (ADR 0002).
+- **Assumptions page notes from step 3.** In Growing pains, each tick shows one second of traffic at that point in the growth, but backlogs and cache warm-up carry over between ticks as if they were consecutive seconds. A cache's configured hit rate is a best case: orders invalidate entries, so it answers less (the diagram shows the measured share).
 - **Delayed choices.** Upgrades and other choices take effect instantly. A provisioning delay or failover would be more realistic.
 - **UI:** a phone-width diagram scrolls sideways inside its panel; a vertical layout would avoid that. Two arcs over the same columns would overlap (no scenario has one yet). The graphs' dash patterns are not rebuilt if the screen's pixel density changes.
 - **Revived load is trusted.** `step` re-checks a revived state's graph and ids but not its load pattern or traffic multiplier, so a hand-edited state can still overflow the offered rate. The scenario schema caps both at load.

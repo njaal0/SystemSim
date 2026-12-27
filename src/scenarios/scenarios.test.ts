@@ -55,6 +55,15 @@ describe("scenario list", () => {
     ]);
   });
 
+  it.each(scenarios)("$id has an intro with every part filled in", ({ intro }) => {
+    for (const part of [intro.setting, intro.whatHappens, intro.watch, intro.accuracy]) {
+      expect(part.trim()).not.toBe("");
+    }
+    expect(intro.setting).toContain("Browse products");
+    expect(intro.setting).toContain("Place order");
+    expect(intro.accuracy).toMatch(/illustrative/);
+  });
+
   it("finds a scenario by id for deep links", () => {
     expect(getScenario("growing-pains")?.data).toBe(scenarios[1]?.data);
     expect(getScenario("no-such-scenario")).toBeUndefined();
@@ -64,6 +73,51 @@ describe("scenario list", () => {
     const { engine, events } = handle(null, { type: "load", scenario: data });
     expect(events).toEqual([expect.objectContaining({ type: "loaded", scenario: expect.objectContaining({ id }) as unknown })]);
     expect(engine).not.toBeNull();
+  });
+});
+
+describe("intro facts match the scenario files", () => {
+  // The intros repeat numbers from the JSON in words. These checks read the
+  // numbers from the files, so changing a file without its intro fails here.
+  const NUMBER_WORDS: Readonly<Record<number, string>> = { 4: "four", 6: "six" };
+  const FOLD_WORDS: Readonly<Record<number, string>> = { 20: "twentyfold" };
+  const users = (count: number) => `${count.toLocaleString("en-US")} active users`;
+  const introText = (id: string) => {
+    const intro = getScenario(id)?.intro;
+    if (intro === undefined) throw new Error(`no intro for ${id}`);
+    return [intro.setting, intro.whatHappens, intro.watch, intro.accuracy].join(" ");
+  };
+  const appServers = (nodes: readonly { id: string; config: object }[]) => {
+    const config = nodes.find((node) => node.id === "app")?.config;
+    if (config === undefined || !("servers" in config) || typeof config.servers !== "number") {
+      throw new Error("no app server count");
+    }
+    return config.servers;
+  };
+
+  it("Cold cache: users, app servers and when the cache fails", () => {
+    const text = introText("cold-cache");
+    const crash = coldCache.incidents[0];
+    if (crash === undefined) throw new Error("no incident");
+
+    expect(text).toContain(users(coldCache.load.users.users));
+    expect(text).toContain(`${NUMBER_WORDS[appServers(coldCache.architecture.nodes)] ?? "?"} app servers`);
+    expect(text).toContain(`tick ${crash.atTick}`);
+    expect(text).toContain(`${crash.atTick / ASSUMED_TICKS_PER_SECOND} seconds at normal speed`);
+  });
+
+  it("Growing pains: growth, app servers, read share and the time scale", () => {
+    const text = introText("growing-pains");
+    const { from, to } = growingPains.load.users;
+
+    expect(text).toContain(users(from));
+    expect(text).toContain(users(to));
+    expect(text).toContain(FOLD_WORDS[to / from] ?? "?");
+    expect(text).toContain(`${NUMBER_WORDS[appServers(growingPains.architecture.nodes)] ?? "?"} app servers`);
+    expect(text).toContain(`${growingPains.load.readRatio * 10} in 10 requests`);
+    expect(text).toContain(
+      `${growingPains.timeline.durationTicks} ticks stand for ${growingPains.timeline.compressedTime}`,
+    );
   });
 });
 
@@ -263,8 +317,9 @@ describe("Cold cache", () => {
   // Steady 1,000 rps (20,000 users × 0.05 rps, 90% reads); one tick is one
   // real second. The database is already indexed (reads 2 ms = 8 × 0.25,
   // writes 11.5 ms = 10 × 1.15, 130 GB), so an index is not on offer. The
-  // warm cache answers 90% of reads, so the db (2 cores) sees about 190 rps
-  // and runs at about 75%. Without the cache it gets all 1,000 rps, about
+  // warm cache's hit rate is 0.9, but each write invalidates an entry, so it
+  // answers 0.9 × (1 − 0.1 writes) = 81% of reads. The db (2 cores) sees
+  // about 270 rps (171 read misses + 100 writes) and runs at about 75%. Without the cache it gets all 1,000 rps, about
   // 150% of its capacity before the retry on cache -> db adds more. The cache
   // crashes at tick 60 and is back, empty, at tick 120; it warms up over 90
   // seconds, so the db recovers gradually.
@@ -277,6 +332,24 @@ describe("Cold cache", () => {
   it("says the database is already indexed, which is why no index is offered", () => {
     expect(coldCache.summary).toMatch(/already indexed/);
     expect(coldCache.availableChoices).not.toContain("addDatabaseIndex");
+  });
+
+  it("the warm cache answers about 7 in 10 requests (8 in 10 reads), as the intro and the diagram say", () => {
+    // 1,000 rps: 900 reads and 100 writes. Every write and every read miss reaches the db.
+    for (const m of before(none())) {
+      const readHitRate = 1 - (db(m).arrivalsRps - 100) / 900;
+      expect(readHitRate).toBeGreaterThan(0.8);
+      expect(readHitRate).toBeLessThan(0.82);
+      // The diagram's measure (src/ui/diagram/capacity.ts): the cache's own
+      // answers as a share of all requests reaching it, writes included.
+      const cache = m.nodes["cache"];
+      if (cache === undefined) throw new Error(`tick ${m.tick} has no cache node`);
+      const answeredShare = (cache.servedRps - cache.forwardedRps) / cache.servedRps;
+      expect(answeredShare).toBeGreaterThan(0.72);
+      expect(answeredShare).toBeLessThan(0.74);
+    }
+    const intro = getScenario("cold-cache")?.intro.whatHappens;
+    expect(intro).toMatch(/answers about 7 in 10 of the requests that reach it \(8 in 10 product reads;/);
   });
 
   it("the db is fine (about 75% utilised) before the outage and over 100% utilised during it", () => {
