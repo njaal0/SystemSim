@@ -331,7 +331,14 @@ describe("App", () => {
 
   it("every choice is a button named by its label, in scenario order", () => {
     render(<App />);
-    const names = ["Upgrade the database server", "Add an app server", "Add a read replica"];
+    const names = [
+      "Restart the cache",
+      "Turn away some browsing",
+      "Stop turning away browsing",
+      "Add a read replica",
+      "Upgrade the database server",
+      "Add an app server",
+    ];
 
     const panel = within(choicesPanel());
     const buttons = panel.getAllByRole("button");

@@ -52,15 +52,29 @@ function expectFiniteAndNonNegative(result: ComponentStepResult<unknown>): void 
   }
 }
 
-function setUp(name: string): { component: AnyComponentType; config: unknown } {
+/**
+ * Configs checked besides the defaults, for settings that change how a type
+ * handles requests (e.g. load shedding), so they keep the contract too.
+ */
+const EXTRA_CONFIGS: Readonly<Record<string, readonly object[]>> = {
+  loadBalancer: [{ shedReadShare: 0.6 }],
+};
+
+/** Every registered type with its default config, then its extra configs. */
+const CASES: Array<[string, object]> = componentTypeNames().flatMap((name) => [
+  [name, {}] as [string, object],
+  ...(EXTRA_CONFIGS[name] ?? []).map((input): [string, object] => [name, input]),
+]);
+
+function setUp(name: string, input: object): { component: AnyComponentType; config: unknown } {
   const component = getComponentType(name);
   if (component === undefined) throw new Error(`not registered: ${name}`);
   // Every first-version type has defaults for all fields.
-  return { component, config: component.configSchema.parse({}) };
+  return { component, config: component.configSchema.parse(input) };
 }
 
-describe.each(componentTypeNames())("component contract: %s", (name) => {
-  const { component, config } = setUp(name);
+describe.each(CASES)("component contract: %s %j", (name, input) => {
+  const { component, config } = setUp(name, input);
   const initial = component.initialState(config);
 
   const step = (arrivals: Rates, health: ComponentHealth = UP, state: unknown = initial) =>
@@ -103,17 +117,26 @@ describe.each(componentTypeNames())("component contract: %s", (name) => {
     }
   });
 
-  /** A state with a non-empty backlog of known class, built by a few overloaded ticks. */
+  /**
+   * A state with a non-empty backlog of known class, built by a few
+   * overloaded ticks. Each class's backlog is tracked as what arrived or was
+   * queued of it minus what was served or failed, because the backlog need
+   * not have the mix of the arrivals (a load balancer that sheds reads
+   * queues relatively more writes).
+   */
   function backlogged(overload: Rates): { state: unknown; backlog: Rates } {
     let state = initial;
-    let backlog = 0;
+    let backlog: Rates = ZERO;
     for (let i = 0; i < 3; i++) {
       const result = step(overload, UP, state);
       state = result.state;
-      backlog = result.backlog;
+      const before = backlog;
+      const left = (c: RequestClass) =>
+        Math.max(0, overload[c] + before[c] / TICK_SECONDS - result.served[c] - result.failed[c]) * TICK_SECONDS;
+      backlog = { read: left("read"), write: left("write") };
+      expect(backlog.read + backlog.write).toBeCloseTo(result.backlog);
     }
-    const total = overload.read + overload.write;
-    return { state, backlog: { read: (backlog * overload.read) / total, write: (backlog * overload.write) / total } };
+    return { state, backlog };
   }
 
   // Every health, starting empty and with a backlog, with arrivals of the
@@ -147,6 +170,31 @@ describe.each(componentTypeNames())("component contract: %s", (name) => {
       const output =
         result.served.read + result.served.write + result.failed.read + result.failed.write + result.backlog / TICK_SECONDS;
       expect(Math.abs(output - input), `${health.status}, ${label}`).toBeLessThanOrEqual(tolerance(input));
+    }
+  });
+
+  // Over one step a backlog in the wrong class cannot be seen: only later
+  // ticks serve it. So fill the queue with a changing mix, drain it, and
+  // compare what went in and out of each class.
+  it("conserves each class over a run with a changing mix, once the backlog has drained", () => {
+    const mix = [READ_OVERLOAD, WRITE_OVERLOAD, OVERLOAD, MODERATE, { read: 0, write: 100 }, { read: 100, write: 0 }];
+    const drain: Rates[] = Array.from({ length: 200 }, () => ZERO);
+    let state = initial;
+    let backlog = 0;
+    const into = { read: 0, write: 0 };
+    const out = { read: 0, write: 0 };
+    for (const arrivals of [...mix, ...drain]) {
+      const result = step(arrivals, UP, state);
+      state = result.state;
+      backlog = result.backlog;
+      for (const c of CLASSES) {
+        into[c] += arrivals[c] * TICK_SECONDS;
+        out[c] += (result.served[c] + result.failed[c]) * TICK_SECONDS;
+      }
+    }
+    expect(backlog).toBeLessThan(1e-6);
+    for (const c of CLASSES) {
+      expect(Math.abs(out[c] - into[c]), c).toBeLessThanOrEqual(tolerance(into[c]) + 1e-6);
     }
   });
 

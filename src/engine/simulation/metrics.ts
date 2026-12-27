@@ -45,7 +45,8 @@ export interface EdgeMetrics {
 /**
  * Something that happened in a tick, for the UI's event log:
  *
- * - incident: an incident fired; the text is its label.
+ * - incident: an incident fired; the text is its label. `noEffect` marks
+ *             one that changed nothing.
  * - choice:   a choice was applied; the text is its label.
  * - note:     an effect of the choice just before it that the engine does
  *             not measure (shown as text, never scored), or, last, the
@@ -56,6 +57,12 @@ export interface EdgeMetrics {
 export interface TickEvent {
   readonly kind: "incident" | "choice" | "note" | "rejected";
   readonly text: string;
+  /**
+   * Only on an incident whose operations were applied but left every node
+   * and edge exactly as they were (e.g. "the cache is back" after the visitor
+   * already restarted it). Absent otherwise. See changes.ts.
+   */
+  readonly noEffect?: true;
 }
 
 /**

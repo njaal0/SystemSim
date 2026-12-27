@@ -18,6 +18,14 @@
 // known yet. So an incident can conflict with an earlier choice (say, it
 // removes app -> db after the user put a cache on that edge). It is then
 // rejected here, at run time, with a "rejected" event.
+//
+// An incident can also find its work already done: Cold cache brings the
+// crashed cache back at tick 120, but the visitor may have restarted it
+// already. When an incident's operations leave every node (health, config,
+// component state) and every edge (retries, classes, retries in flight)
+// exactly as they were, its event gets `noEffect: true`, so the event log
+// can say that nothing changed instead of repeating the incident as news.
+// The check compares plain data only, so it never names a component type.
 
 import { z } from "zod";
 
@@ -90,13 +98,17 @@ export function applyChanges(state: SimState, actions: readonly Action[], choice
 
   for (const incident of state.incidents) {
     if (incident.atTick !== state.tick) continue;
+    const result = applyOperations(current, incident.operations);
     // The incident event comes first, even if its operations are rejected:
     // the incident did happen, and the rejection that follows explains it.
-    events.push({ kind: "incident", text: incident.label });
-    const result = applyOperations(current, incident.operations);
     if (result.ok) {
+      const event: TickEvent = sameGraph(current, result.state)
+        ? { kind: "incident", text: incident.label, noEffect: true }
+        : { kind: "incident", text: incident.label };
+      events.push(event);
       apply({ state: result.state, lostRetries: result.lostRetries, events: [] });
     } else {
+      events.push({ kind: "incident", text: incident.label });
       const why = describeOperationErrors(result.errors);
       apply(unchanged(current, `Incident "${incident.label}" could not be applied: ${why}`));
     }
@@ -180,6 +192,35 @@ function lostRetriesNote(lostRps: number): string {
     `${lostRps.toFixed(1)} requests per second that were waiting to be retried failed, ` +
     "because the connection they were retrying was removed."
   );
+}
+
+/**
+ * Whether two states have exactly the same nodes and edges: the same ids,
+ * types, health, configs and component states, in the same order, and the
+ * same edges with the same retries, classes and retries in flight.
+ */
+function sameGraph(a: SimState, b: SimState): boolean {
+  return sameJson(a.nodes, b.nodes) && sameJson(a.edges, b.edges);
+}
+
+/**
+ * Deep equality for plain JSON data (the state is plain JSON, see state.ts).
+ * Object key order does not matter, and a key whose value is undefined
+ * counts as absent, as it would after JSON.stringify.
+ */
+function sameJson(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
+  if (Array.isArray(a) || Array.isArray(b)) {
+    return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((x, i) => sameJson(x, b[i]));
+  }
+  const entriesA = definedEntries(a);
+  const entriesB = new Map(definedEntries(b));
+  return entriesA.length === entriesB.size && entriesA.every(([key, value]) => entriesB.has(key) && sameJson(value, entriesB.get(key)));
+}
+
+function definedEntries(object: object): Array<[string, unknown]> {
+  return Object.entries(object).filter(([, value]) => value !== undefined);
 }
 
 function rejected(text: string): TickEvent {

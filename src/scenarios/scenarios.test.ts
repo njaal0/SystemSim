@@ -13,7 +13,7 @@ import { handle, type TickMetrics } from "../engine";
 import coldCache from "./cold-cache.json";
 import growingPains from "./growing-pains.json";
 import { ASSUMED_TICKS_PER_SECOND, getScenario, LATENCY_TARGET_MS, scenarios } from "./index.ts";
-import { at, db, firstTick, looksWrong, outcome, run, type Outcome } from "./scenarioRuns.ts";
+import { at, db, firstTick, looksWrong, outcome, run, runSchedule, type Outcome } from "./scenarioRuns.ts";
 
 /** "Something goes wrong within about 60 seconds" of playback, in ticks. */
 const FIRST_VISIT_TICKS = 60 * ASSUMED_TICKS_PER_SECOND;
@@ -494,6 +494,100 @@ describe("Cold cache", () => {
     }
     // Without the replica the db is far over capacity.
     expect(outage(none()).every((m) => db(m).utilisation > 1.4)).toBe(true);
+  });
+
+  it("offers the responses to the outage in a fixed order", () => {
+    expect(coldCache.availableChoices).toEqual([
+      "restartCache",
+      "shedBrowsing",
+      "stopShedding",
+      "addReadReplica",
+      "upgradeDatabase",
+      "addAppServer",
+    ]);
+  });
+
+  it("restarting the cache early gives fewer failures, but the db stays over 100% while the cache warms", () => {
+    // The UI applies a choice at the start of the next tick, so the earliest
+    // a visitor can restart the crashed cache is tick 61. Recorded: 7,964
+    // failed requests (26,962 with no choice); the db is over 100% from
+    // tick 60 to 123, against 60 to 182 with no choice.
+    const RESTART = OUTAGE_START + 1;
+    const restarted = run(coldCache, ["restartCache"], RESTART);
+    expect(o(restarted).failedRequestSeconds).toBeLessThan(0.5 * o(none()).failedRequestSeconds);
+    // It comes back empty: the db is still over 100% for a while after the restart.
+    const overAfterRestart = restarted.filter((m) => m.tick > RESTART && db(m).utilisation > 1).length;
+    expect(overAfterRestart).toBeGreaterThan(30);
+    expect(at(restarted, RESTART).nodes["cache"]?.health.status).toBe("up");
+    // ...but it recovers sooner than when the cache comes back by itself at tick 120.
+    const lastOver = (metrics: TickMetrics[]) => Math.max(...metrics.filter((m) => db(m).utilisation > 1).map((m) => m.tick));
+    expect(lastOver(restarted)).toBeLessThan(lastOver(none()));
+  });
+
+  it("after a restart, the tick 120 incident is reported as changing nothing", () => {
+    const back = (metrics: TickMetrics[]) => at(metrics, OUTAGE_END).events.filter((e) => e.kind === "incident");
+    expect(back(run(coldCache, ["restartCache"], OUTAGE_START + 1))).toEqual([
+      { kind: "incident", text: "The cache server is back, but empty", noEffect: true },
+    ]);
+    expect(back(none())).toEqual([{ kind: "incident", text: "The cache server is back, but empty" }]);
+  });
+
+  it("turning away browsing at the start of the outage keeps the db below 100%, at no extra cost and with no failures at the db", () => {
+    // Recorded with shedding from tick 60: db 0.935 during the outage
+    // (orders alone use 0.575), p99 150 ms, error rate 0.54: the 540 rps
+    // turned away at the load balancer (60% of 900 reads) are its only
+    // failures, and none of them is an order. Measured alternatives: 0.5
+    // leaves the db at 1.025 (p99 up to 1.9 s), 0.7 gives 0.845.
+    const share = 0.6;
+    const shedding = run(coldCache, ["shedBrowsing"], OUTAGE_START);
+    for (const m of shedding.slice(OUTAGE_START, 200)) {
+      expect(db(m).utilisation).toBeLessThan(1);
+      expect(db(m).failedRps).toBeLessThan(NO_ERRORS);
+      expect(m.nodes["lb"]?.failedRps).toBeCloseTo(share * m.offeredRps.read, 6);
+      // What it turns away is all that fails. Failures are not exposed per
+      // class, but the load balancer never sheds writes, so this also means
+      // no order fails.
+      expect(m.failedRps).toBeCloseTo(share * m.offeredRps.read, 6);
+      expect(m.latency.p99Ms).toBeLessThan(LATENCY_TARGET_MS);
+    }
+    expect(o(shedding).finalCostUsd).toBe(o(none()).finalCostUsd);
+    // The trade-off: it turns away more requests in total than doing nothing loses to timeouts.
+    expect(o(shedding).failedRequestSeconds).toBeGreaterThan(o(none()).failedRequestSeconds);
+  });
+
+  it("shedding stays on after the cache has recovered, until it is stopped", () => {
+    const shedding = run(coldCache, ["shedBrowsing"], OUTAGE_START);
+    // Long after the cache is back and warm, browsing is still turned away.
+    expect(at(shedding, 250).nodes["lb"]?.failedRps).toBeCloseTo(0.6 * at(shedding, 250).offeredRps.read, 6);
+    expect(at(none(), 250).failedRps).toBeLessThan(NO_ERRORS);
+
+    const stopped = runSchedule(coldCache, [
+      [OUTAGE_START, ["shedBrowsing"]],
+      [250, ["stopShedding"]],
+    ]);
+    for (const m of stopped.slice(250)) {
+      expect(m.nodes["lb"]?.failedRps).toBe(0);
+      expect(m.failedRps).toBeLessThan(NO_ERRORS);
+    }
+  });
+
+  it("conserves requests end to end with shedding, on its own and stopped during the outage", () => {
+    const schedules = [
+      run(coldCache, ["shedBrowsing"], OUTAGE_START),
+      runSchedule(coldCache, [
+        [OUTAGE_START, ["shedBrowsing"]],
+        [90, ["stopShedding"]],
+      ]),
+    ];
+    for (const metrics of schedules) {
+      const total = (f: (m: TickMetrics) => number) => metrics.reduce((sum, m) => sum + f(m), 0);
+      const last = metrics[metrics.length - 1]!;
+      const backlog = Object.values(last.nodes).reduce((sum, n) => sum + n.backlog, 0);
+      const offered = total((m) => m.offeredRps.total);
+      // pendingRetryRps in the last tick is what is still waiting to be retried.
+      const accounted = total((m) => m.completedRps) + total((m) => m.failedRps) + backlog + last.pendingRetryRps;
+      expect(Math.abs(offered - accounted) / offered).toBeLessThan(1e-9);
+    }
   });
 
   it("adding an app server does not help: the db is the bottleneck", () => {

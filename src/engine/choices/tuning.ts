@@ -17,4 +17,11 @@ export const CHOICE_TUNING = {
   indexWriteServiceFactor: 1.15,
   /** ...and the storage by this (the index is stored alongside the table). */
   indexStorageFactor: 1.3,
+  /**
+   * shedBrowsing turns away this share of reads at the load balancer. A whole
+   * number of tenths, as the description says "6 in 10". Measured in Cold
+   * cache: the smallest of 0.5, 0.6 and 0.7 that keeps the database below
+   * 100% through the cache outage (see shedBrowsing.ts).
+   */
+  shedReadShare: 0.6,
 } as const;

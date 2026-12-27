@@ -28,7 +28,7 @@ interface ShopOptions {
   durationTicks?: number;
 }
 
-const ALL_CHOICES = ["addAppServer", "upgradeDatabase", "addDatabaseIndex", "addCache"];
+const ALL_CHOICES = ["addAppServer", "upgradeDatabase", "addDatabaseIndex", "addCache", "shedBrowsing", "stopShedding"];
 
 /**
  * LB -> app -> (cache ->) db, 90% reads. Default load 100 rps, well within
@@ -179,6 +179,94 @@ describe("incidents", () => {
       { kind: "rejected", text: 'Incident "Network cut" could not be applied: operations[0]: there is no edge from "app" to "db"' },
     ]);
     expect(state.edges.map((e) => `${e.from}->${e.to}`)).toEqual(["lb->app", "app->cache", "cache->db"]);
+  });
+});
+
+describe("incidents that change nothing", () => {
+  it("are marked noEffect when a choice already did their work", () => {
+    // The cache crashes at tick 2 and comes back by itself at tick 6; the
+    // visitor restarts it at tick 4, so the tick 6 incident finds it up.
+    const incidents: Incidents = [
+      { atTick: 2, label: "Cache crashes", operations: [{ op: "setHealth", node: "cache", health: "down" }] },
+      { atTick: 6, label: "Cache is back", operations: [{ op: "setHealth", node: "cache", health: "up" }] },
+    ];
+    const state = shop({ cacheHitRate: 0.9, incidents, availableChoices: ["restartCache"] });
+    const restarted = run(state, 7, { 4: [choose("restartCache")] });
+    expect(at(restarted.metrics, 2).events).toEqual([{ kind: "incident", text: "Cache crashes" }]);
+    expect(at(restarted.metrics, 6).events).toEqual([{ kind: "incident", text: "Cache is back", noEffect: true }]);
+
+    // Without the restart, the same incident does bring the cache back.
+    const waited = run(state, 7);
+    expect(at(waited.metrics, 6).events).toEqual([{ kind: "incident", text: "Cache is back" }]);
+  });
+
+  it("compare configs, not just health: a setConfig to the same values has no effect, a different value has", () => {
+    const incidents: Incidents = [
+      { atTick: 1, label: "Same size", operations: [{ op: "setConfig", node: "db", patch: { cores: 16 } }] },
+      { atTick: 2, label: "Smaller", operations: [{ op: "setConfig", node: "db", patch: { cores: 8 } }] },
+    ];
+    const { metrics } = run(shop({ incidents }), 3);
+    expect(at(metrics, 1).events).toEqual([{ kind: "incident", text: "Same size", noEffect: true }]);
+    expect(at(metrics, 2).events).toEqual([{ kind: "incident", text: "Smaller" }]);
+  });
+
+  it("compare the edges too: removing an edge and adding it back with other retries is an effect", () => {
+    const readd = (retries: number): unknown[] => [
+      { op: "removeEdge", from: "app", to: "db" },
+      { op: "addEdge", from: "app", to: "db", retries },
+    ];
+    const incidents: Incidents = [
+      { atTick: 1, label: "Same edge", operations: readd(1) },
+      { atTick: 2, label: "More retries", operations: readd(3) },
+    ];
+    const { metrics } = run(shop({ retries: 1, incidents }), 3);
+    expect(at(metrics, 1).events).toEqual([{ kind: "incident", text: "Same edge", noEffect: true }]);
+    expect(at(metrics, 2).events).toEqual([{ kind: "incident", text: "More retries" }]);
+  });
+
+  it("adding a node, last in the list, is an effect", () => {
+    const incidents: Incidents = [
+      { atTick: 1, label: "Spare server", operations: [{ op: "addNode", node: { id: "spare", type: "appServer", config: {} }, edges: [{ from: "lb", to: "spare" }] }] },
+    ];
+    const { metrics } = run(shop({ incidents }), 2);
+    expect(at(metrics, 1).events).toEqual([{ kind: "incident", text: "Spare server" }]);
+  });
+
+  it("an edge that gains a setting it did not have (classes) is an effect", () => {
+    const incidents: Incidents = [
+      {
+        atTick: 1,
+        label: "Classes spelled out",
+        operations: [
+          { op: "removeEdge", from: "app", to: "db" },
+          { op: "addEdge", from: "app", to: "db", classes: ["read", "write"] },
+        ],
+      },
+    ];
+    const { metrics } = run(shop({ incidents }), 2);
+    expect(at(metrics, 1).events).toEqual([{ kind: "incident", text: "Classes spelled out" }]);
+  });
+
+  it("an incident with health degraded, at another factor, is an effect", () => {
+    const incidents: Incidents = [
+      { atTick: 1, label: "Slow", operations: [{ op: "setHealth", node: "db", health: "degraded", factor: 0.5 }] },
+      { atTick: 2, label: "Slow again", operations: [{ op: "setHealth", node: "db", health: "degraded", factor: 0.5 }] },
+      { atTick: 3, label: "Slower", operations: [{ op: "setHealth", node: "db", health: "degraded", factor: 0.25 }] },
+    ];
+    const { metrics } = run(shop({ incidents }), 4);
+    expect(at(metrics, 1).events[0]?.noEffect).toBeUndefined();
+    expect(at(metrics, 2).events[0]?.noEffect).toBe(true);
+    expect(at(metrics, 3).events[0]?.noEffect).toBeUndefined();
+  });
+
+  it("a rejected incident is not marked noEffect: the rejection explains it", () => {
+    const base = shop();
+    const state: SimState = {
+      ...base,
+      incidents: [{ atTick: 0, label: "Remove the front door", operations: [{ op: "removeNode", node: "lb" }] }],
+    };
+    const { metrics } = step(state);
+    expect(metrics.events[0]).toEqual({ kind: "incident", text: "Remove the front door" });
   });
 });
 
@@ -431,6 +519,17 @@ describe("conservation and determinism with incidents and choices", () => {
     expect(after.state.appliedChoices).toEqual(["addCache", "upgradeDatabase", "addDatabaseIndex", "addAppServer"]);
     expect(kinds(at(after.metrics, 80).events)).toEqual(["rejected"]);
     expectConserved([...before.metrics, ...after.metrics], after.state);
+  });
+
+  it("requests are conserved while reads are shed, switched on and off during an overload with retries", () => {
+    const overloaded = shop({ dbCores: 4, retries: 2, users: { pattern: "steady", users: 600 }, durationTicks: 100 });
+    const { metrics, state } = run(overloaded, 60, { 10: [choose("shedBrowsing")], 40: [choose("stopShedding")] });
+    expect(at(metrics, 10).nodes.lb!.failedRps).toBeGreaterThan(0);
+    expect(at(metrics, 40).nodes.lb!.failedRps).toBeCloseTo(0, 6);
+    expectConserved(metrics, state);
+    // Also part way, while shedding is on.
+    const partWay = run(overloaded, 30, { 10: [choose("shedBrowsing")] });
+    expectConserved(partWay.metrics, partWay.state);
   });
 
   it("addCache during an overload with retries causes no failure spike: the retries in flight move to cache -> db", () => {

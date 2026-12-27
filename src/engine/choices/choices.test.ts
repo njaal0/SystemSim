@@ -12,6 +12,9 @@ import { addCache } from "./addCache.ts";
 import { addDatabaseIndex } from "./addDatabaseIndex.ts";
 import { addReadReplica } from "./addReadReplica.ts";
 import { choiceIds, getChoice } from "./registry.ts";
+import { restartCache } from "./restartCache.ts";
+import { shedBrowsing } from "./shedBrowsing.ts";
+import { stopShedding } from "./stopShedding.ts";
 import { firstNodeOfType } from "./targets.ts";
 import { CHOICE_TUNING } from "./tuning.ts";
 import { upgradeDatabase } from "./upgradeDatabase.ts";
@@ -63,8 +66,17 @@ function choose(state: SimState, choiceId: string): SimState {
 }
 
 describe("choices registry", () => {
-  it("has the five choices, each under its own id", () => {
-    expect(choiceIds()).toEqual(["addAppServer", "upgradeDatabase", "addDatabaseIndex", "addCache", "addReadReplica"]);
+  it("has the eight choices, each under its own id", () => {
+    expect(choiceIds()).toEqual([
+      "addAppServer",
+      "upgradeDatabase",
+      "addDatabaseIndex",
+      "addCache",
+      "addReadReplica",
+      "shedBrowsing",
+      "stopShedding",
+      "restartCache",
+    ]);
     for (const id of choiceIds()) {
       const choice = getChoice(id);
       expect(choice?.id).toBe(id);
@@ -108,7 +120,7 @@ describe("choice targets", () => {
 
   it("a choice with no target node is unavailable and produces no operations", () => {
     const state = sim(SHOP_NODES.slice(0, 2), SHOP_EDGES.slice(0, 1));
-    for (const choice of [upgradeDatabase, addDatabaseIndex, addCache, addReadReplica]) {
+    for (const choice of [upgradeDatabase, addDatabaseIndex, addCache, addReadReplica, restartCache]) {
       expect(choice.isAvailable(state)).toBe(false);
       expect(choice.operations(state)).toEqual([]);
     }
@@ -268,6 +280,227 @@ describe("addCache", () => {
     expect(addCache.notes).toEqual([
       "Users may see stale data for up to the cache's expiry time.",
       "If the cache fails, the database takes the full load again.",
+    ]);
+  });
+});
+
+describe("shedBrowsing and stopShedding", () => {
+  const shedShare = (state: SimState): unknown =>
+    (state.nodes.find((n) => n.id === "lb")?.config as { shedReadShare?: unknown }).shedReadShare;
+
+  it("shedBrowsing sets the first load balancer's shedReadShare to the tuned share, 0.6", () => {
+    expect(CHOICE_TUNING.shedReadShare).toBe(0.6);
+    expect(shedBrowsing.operations(sim())).toEqual([{ op: "setConfig", node: "lb", patch: { shedReadShare: 0.6 } }]);
+    expect(shedShare(choose(sim(), "shedBrowsing"))).toBe(0.6);
+  });
+
+  it("states the share plainly, and that orders always go through", () => {
+    expect(shedBrowsing.description).toBe(
+      'The load balancer turns away 6 in 10 product page views with a "busy, try again soon" page. Orders always go through.',
+    );
+  });
+
+  it("turns away that share of reads at the load balancer, as failures, and no writes", () => {
+    // sim(): 100 rps, 90 reads and 10 writes.
+    const { metrics } = step(sim(), [{ type: "choose", choiceId: "shedBrowsing" }]);
+    expect(metrics.nodes["lb"]?.failedRps).toBeCloseTo(0.6 * 90, 6);
+    expect(metrics.nodes["db"]?.arrivalsRps).toBeCloseTo(0.4 * 90 + 10, 6);
+    expect(metrics.failedRps).toBeCloseTo(0.6 * 90, 6);
+  });
+
+  it("stopShedding sets it back to 0", () => {
+    const shedding = choose(sim(), "shedBrowsing");
+    expect(stopShedding.operations(shedding)).toEqual([{ op: "setConfig", node: "lb", patch: { shedReadShare: 0 } }]);
+    const stopped = choose(shedding, "stopShedding");
+    expect(shedShare(stopped)).toBe(0);
+    const { metrics } = step(stopped);
+    expect(metrics.nodes["lb"]?.failedRps).toBeCloseTo(0, 6);
+  });
+
+  it("shedBrowsing is available while nothing is shed, stopShedding while something is", () => {
+    const state = sim();
+    expect(shedBrowsing.isAvailable(state)).toBe(true);
+    expect(stopShedding.isAvailable(state)).toBe(false);
+    const shedding = choose(state, "shedBrowsing");
+    expect(shedBrowsing.isAvailable(shedding)).toBe(false);
+    expect(stopShedding.isAvailable(shedding)).toBe(true);
+    const stopped = choose(shedding, "stopShedding");
+    expect(shedBrowsing.isAvailable(stopped)).toBe(true);
+    expect(stopShedding.isAvailable(stopped)).toBe(false);
+  });
+
+  it("acts on a share set some other way too, e.g. by the scenario", () => {
+    const shedding = withConfig("lb", { shedReadShare: 0.25 });
+    expect(shedBrowsing.isAvailable(shedding)).toBe(false);
+    expect(stopShedding.isAvailable(shedding)).toBe(true);
+  });
+
+  it("are unavailable without a load balancer", () => {
+    const nodes: Nodes = SHOP_NODES.slice(1);
+    const loaded = loadScenario({
+      formatVersion: 1,
+      id: "no-lb",
+      title: "No load balancer",
+      summary: "An online shop.",
+      app: { name: "Online shop", requestClasses: { read: "Browse products", write: "Place order" } },
+      timeline: { durationTicks: 10 },
+      architecture: { nodes, edges: [{ from: "app", to: "db" }], entry: "app" },
+      load: { users: { pattern: "steady", users: 100 }, requestsPerUserPerSecond: 1, readRatio: 0.9 },
+      incidents: [],
+      availableChoices: choiceIds(),
+    });
+    if (!loaded.ok) throw new Error(JSON.stringify(loaded.errors));
+    const created = createSimulation(loaded.scenario);
+    if (!created.ok) throw new Error(JSON.stringify(created.errors));
+    for (const choice of [shedBrowsing, stopShedding]) {
+      expect(choice.isAvailable(created.state)).toBe(false);
+      expect(choice.operations(created.state)).toEqual([]);
+    }
+  });
+
+  it("are unavailable when the load balancer is not the entry", () => {
+    // app -> lb -> db: turned-away reads would come back to the app as
+    // failures, and app -> lb retries them.
+    const loaded = loadScenario({
+      formatVersion: 1,
+      id: "inner-lb",
+      title: "Load balancer behind the app",
+      summary: "An online shop.",
+      app: { name: "Online shop", requestClasses: { read: "Browse products", write: "Place order" } },
+      timeline: { durationTicks: 10 },
+      architecture: {
+        nodes: [
+          { id: "app", type: "appServer", config: { servers: 2 } },
+          { id: "lb", type: "loadBalancer", config: {} },
+          { id: "db", type: "database", config: { cores: 4, serviceTimeMs: { read: 8, write: 15 } } },
+        ],
+        edges: [
+          { from: "app", to: "lb", retries: 2 },
+          { from: "lb", to: "db" },
+        ],
+        entry: "app",
+      },
+      load: { users: { pattern: "steady", users: 100 }, requestsPerUserPerSecond: 1, readRatio: 0.9 },
+      incidents: [],
+      availableChoices: choiceIds(),
+    });
+    if (!loaded.ok) throw new Error(JSON.stringify(loaded.errors));
+    const created = createSimulation(loaded.scenario);
+    if (!created.ok) throw new Error(JSON.stringify(created.errors));
+    for (const choice of [shedBrowsing, stopShedding]) {
+      expect(choice.isAvailable(created.state)).toBe(false);
+      expect(choice.operations(created.state)).toEqual([]);
+    }
+    // Also when the scenario already sets a share on it: stopShedding does not act on it either.
+    const shedding: SimState = {
+      ...created.state,
+      nodes: created.state.nodes.map((n) => (n.id === "lb" ? { ...n, config: { ...(n.config as object), shedReadShare: 0.5 } } : n)),
+    };
+    expect(stopShedding.isAvailable(shedding)).toBe(false);
+  });
+
+  it("notes visitors leaving or coming back, protecting orders, that it stays on, and the error rate", () => {
+    expect(shedBrowsing.notes).toHaveLength(4);
+    expect(shedBrowsing.notes[0]).toMatch(/does not model them coming back/);
+    expect(shedBrowsing.notes[1]).toMatch(/protects orders/);
+    expect(shedBrowsing.notes[2]).toMatch(/stays on until you stop it/);
+    expect(shedBrowsing.notes[3]).toBe(
+      "Turned-away views count as failed requests, so the error rate goes up while it is on.",
+    );
+  });
+});
+
+describe("restartCache", () => {
+  const CACHE_NODES: Nodes = [
+    ...SHOP_NODES,
+    { id: "cache", type: "cache", config: { hitRate: 0.9, warmupSeconds: 10 } },
+  ];
+  const CACHE_EDGES: Edges = [
+    { from: "lb", to: "app" },
+    { from: "app", to: "cache" },
+    { from: "cache", to: "db", retries: 2 },
+  ];
+  const withCache = (): SimState => sim(CACHE_NODES, CACHE_EDGES);
+
+  /** The state with a node's health set, as an incident would. */
+  function withHealth(state: SimState, node: string, health: "up" | "down"): SimState {
+    const result = applyOperations(state, [{ op: "setHealth", node, health }]);
+    if (!result.ok) throw new Error(JSON.stringify(result.errors));
+    return result.state;
+  }
+
+  /** The cache crashed and has been down for one tick. */
+  function crashed(): SimState {
+    return step(withHealth(withCache(), "cache", "down")).state;
+  }
+
+  it("is available only while a cache is down", () => {
+    expect(restartCache.isAvailable(withCache())).toBe(false);
+    expect(restartCache.isAvailable(crashed())).toBe(true);
+    expect(restartCache.isAvailable(choose(crashed(), "restartCache"))).toBe(false);
+  });
+
+  it("is not available in the crash tick, while the down cache still counts as full", () => {
+    // The incident sets the cache down at the start of the tick, before the
+    // actions; its warmth only drops when it steps. A restart now would bring
+    // it back warm and undo the crash.
+    const justDown = withHealth(withCache(), "cache", "down");
+    expect(justDown.nodes.find((n) => n.id === "cache")?.state).toMatchObject({ warmth: 1 });
+    expect(restartCache.isAvailable(justDown)).toBe(false);
+  });
+
+  it("is not available in the crash tick of a cache that was still warming up", () => {
+    // Half warm, then down: a restart now would keep half its contents.
+    const warming = {
+      ...withCache(),
+      nodes: withCache().nodes.map((n) => (n.id === "cache" ? { ...n, state: { ...(n.state as object), warmth: 0.5 } } : n)),
+    };
+    const justDown = withHealth(warming, "cache", "down");
+    expect(restartCache.isAvailable(justDown)).toBe(false);
+    expect(restartCache.isAvailable(step(justDown).state)).toBe(true);
+  });
+
+  it("is rejected through step in the crash tick, so the crash stands", () => {
+    const crashAt0: SimState = {
+      ...withCache(),
+      incidents: [{ atTick: 0, label: "Cache crashes", operations: [{ op: "setHealth", node: "cache", health: "down" }] }],
+    };
+    const { state: next, metrics } = step(crashAt0, [{ type: "choose", choiceId: "restartCache" }]);
+    expect(metrics.events.find((e) => e.kind === "rejected")?.text).toBe('"Restart the cache" is not available right now');
+    expect(metrics.nodes["cache"]?.health.status).toBe("down");
+    expect(next.nodes.find((n) => n.id === "cache")?.state).toMatchObject({ warmth: 0 });
+    // From the next tick on, the cache has lost its contents and can be restarted.
+    expect(restartCache.isAvailable(next)).toBe(true);
+  });
+
+  it("is one setHealth up on the first cache that is down and has lost its contents", () => {
+    const nodes: Nodes = [...CACHE_NODES, { id: "cache-b", type: "cache", config: {} }];
+    const edges: Edges = [...CACHE_EDGES, { from: "app", to: "cache-b" }, { from: "cache-b", to: "db" }];
+    // Each crash is followed by one tick down, in which the cache empties.
+    const bDown = step(withHealth(sim(nodes, edges), "cache-b", "down")).state;
+    expect(restartCache.operations(bDown)).toEqual([{ op: "setHealth", node: "cache-b", health: "up" }]);
+    const bothDown = step(withHealth(bDown, "cache", "down")).state;
+    expect(restartCache.operations(bothDown)).toEqual([{ op: "setHealth", node: "cache", health: "up" }]);
+  });
+
+  it("brings the cache back empty: it starts cold and warms up", () => {
+    const down = crashed();
+    expect(down.nodes.find((n) => n.id === "cache")?.state).toMatchObject({ warmth: 0 });
+    const { state, metrics } = step(down, [{ type: "choose", choiceId: "restartCache" }]);
+    expect(metrics.nodes["cache"]?.health.status).toBe("up");
+    // Cold in the tick it comes back: no hits, so it passes on everything it serves.
+    const cache = metrics.nodes["cache"]!;
+    expect(cache.servedRps).toBeGreaterThan(0);
+    expect(cache.forwardedRps).toBe(cache.servedRps);
+    // Then one tenth of the way to warm per tick (warmupSeconds 10), and it starts answering reads.
+    expect(state.nodes.find((n) => n.id === "cache")?.state).toMatchObject({ warmth: 0.1 });
+    const next = step(state).metrics.nodes["cache"]!;
+    expect(next.forwardedRps).toBeLessThan(next.servedRps);
+  });
+
+  it("notes that the database stays busy until the cache has warmed up", () => {
+    expect(restartCache.notes).toEqual([
+      "A restarted cache is empty, so the database stays busy until the cache has warmed up.",
     ]);
   });
 });

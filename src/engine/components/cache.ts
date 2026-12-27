@@ -20,6 +20,9 @@
 // share of writes in the work the cache handles this tick, its backlog and
 // arrivals combined (see mixedQueue.ts), so it stays right while a backlog
 // drains with nothing new arriving.
+// Known limit: because invalidation follows the write SHARE, fewer reads
+// (e.g. reads shed at the load balancer) also lower the hit rate of the
+// reads that remain, which a real cache would not do.
 //
 // Warmth, in [0, 1], is how full the cache is:
 // - it drops to 0 while the cache is down (memory is lost);

@@ -60,13 +60,17 @@ describe("calibration: Cold cache", () => {
       ["upgradeDatabase @30", ["upgradeDatabase"], 30],
       ["upgradeDatabase @70", ["upgradeDatabase"], 70],
       ["addAppServer @30", ["addAppServer"], 30],
+      ["restartCache @61", ["restartCache"], 61],
+      ["shedBrowsing @60", ["shedBrowsing"], 60],
     ];
     expect(table(runs.map(([name, choices, atTick]) => [name, outcome(run(coldCache, choices, atTick))]))).toMatchInlineSnapshot(`
       "run                    p99>500ms mean-err fail-req-s cost$ db-util
       none                         139    0.090      26962   414    2.31
       upgradeDatabase @30            0    0.000          0   494    0.75
       upgradeDatabase @70           13    0.005       1300   494    2.31
-      addAppServer @30             139    0.090      26962   449    2.31"
+      addAppServer @30             139    0.090      26962   449    2.31
+      restartCache @61              80    0.026       7964   414    2.18
+      shedBrowsing @60               0    0.432     129600   414    0.93"
     `);
   });
 });
