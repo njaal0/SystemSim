@@ -12,7 +12,8 @@
 //   the node.
 // - Load: a bar along the bottom fills with utilisation. Above 100% the bar
 //   is full, the border is thick and the node says "overloaded". A node
-//   with no capacity says so instead of showing the engine's utilisation 0.
+//   with no capacity (down, or degraded to 0%) says "unavailable", in the
+//   box and to screen readers, instead of showing the engine's utilisation 0.
 // - Flow: an edge's stroke width grows with the rate it carries (first
 //   attempts plus retries), and its label gives both in requests per second,
 //   e.g. "1,000 rps + 565 retries", from the engine's per-edge metrics.
@@ -234,7 +235,7 @@ export function ArchitectureDiagram({ state, metrics }: ArchitectureDiagramProps
                 {view.utilisation === undefined
                   ? "load: –"
                   : noCapacity
-                    ? "load: – (no capacity)"
+                    ? "load: – (unavailable)"
                     : overloaded
                     ? `${formatPercent(view.utilisation)} overloaded`
                     : `${formatPercent(view.utilisation)} busy`}

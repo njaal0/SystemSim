@@ -76,6 +76,51 @@ describe("scenario list", () => {
   });
 });
 
+describe("intro facts match the scenario files", () => {
+  // The intros repeat numbers from the JSON in words. These checks read the
+  // numbers from the files, so changing a file without its intro fails here.
+  const NUMBER_WORDS: Readonly<Record<number, string>> = { 4: "four", 6: "six" };
+  const FOLD_WORDS: Readonly<Record<number, string>> = { 20: "twentyfold" };
+  const users = (count: number) => `${count.toLocaleString("en-US")} active users`;
+  const introText = (id: string) => {
+    const intro = getScenario(id)?.intro;
+    if (intro === undefined) throw new Error(`no intro for ${id}`);
+    return [intro.setting, intro.whatHappens, intro.watch, intro.accuracy].join(" ");
+  };
+  const appServers = (nodes: readonly { id: string; config: object }[]) => {
+    const config = nodes.find((node) => node.id === "app")?.config;
+    if (config === undefined || !("servers" in config) || typeof config.servers !== "number") {
+      throw new Error("no app server count");
+    }
+    return config.servers;
+  };
+
+  it("Cold cache: users, app servers and when the cache fails", () => {
+    const text = introText("cold-cache");
+    const crash = coldCache.incidents[0];
+    if (crash === undefined) throw new Error("no incident");
+
+    expect(text).toContain(users(coldCache.load.users.users));
+    expect(text).toContain(`${NUMBER_WORDS[appServers(coldCache.architecture.nodes)] ?? "?"} app servers`);
+    expect(text).toContain(`tick ${crash.atTick}`);
+    expect(text).toContain(`${crash.atTick / ASSUMED_TICKS_PER_SECOND} seconds at normal speed`);
+  });
+
+  it("Growing pains: growth, app servers, read share and the time scale", () => {
+    const text = introText("growing-pains");
+    const { from, to } = growingPains.load.users;
+
+    expect(text).toContain(users(from));
+    expect(text).toContain(users(to));
+    expect(text).toContain(FOLD_WORDS[to / from] ?? "?");
+    expect(text).toContain(`${NUMBER_WORDS[appServers(growingPains.architecture.nodes)] ?? "?"} app servers`);
+    expect(text).toContain(`${growingPains.load.readRatio * 10} in 10 requests`);
+    expect(text).toContain(
+      `${growingPains.timeline.durationTicks} ticks stand for ${growingPains.timeline.compressedTime}`,
+    );
+  });
+});
+
 describe("Growing pains", () => {
   // Users grow linearly from 1,000 to 20,000 over 600 ticks; offered load
   // goes from 50 to 1,000 rps. Time is compressed: each tick stands for one
@@ -289,14 +334,22 @@ describe("Cold cache", () => {
     expect(coldCache.availableChoices).not.toContain("addDatabaseIndex");
   });
 
-  it("the warm cache answers about 8 in 10 reads, as the intro says, because writes invalidate entries", () => {
+  it("the warm cache answers about 7 in 10 requests (8 in 10 reads), as the intro and the diagram say", () => {
     // 1,000 rps: 900 reads and 100 writes. Every write and every read miss reaches the db.
     for (const m of before(none())) {
       const readHitRate = 1 - (db(m).arrivalsRps - 100) / 900;
       expect(readHitRate).toBeGreaterThan(0.8);
       expect(readHitRate).toBeLessThan(0.82);
+      // The diagram's measure (src/ui/diagram/capacity.ts): the cache's own
+      // answers as a share of all requests reaching it, writes included.
+      const cache = m.nodes["cache"];
+      if (cache === undefined) throw new Error(`tick ${m.tick} has no cache node`);
+      const answeredShare = (cache.servedRps - cache.forwardedRps) / cache.servedRps;
+      expect(answeredShare).toBeGreaterThan(0.72);
+      expect(answeredShare).toBeLessThan(0.74);
     }
-    expect(getScenario("cold-cache")?.intro.whatHappens).toMatch(/about 8 in 10 product reads/);
+    const intro = getScenario("cold-cache")?.intro.whatHappens;
+    expect(intro).toMatch(/answers about 7 in 10 of the requests that reach it \(8 in 10 product reads;/);
   });
 
   it("the db is fine (about 75% utilised) before the outage and over 100% utilised during it", () => {

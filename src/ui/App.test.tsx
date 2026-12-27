@@ -93,6 +93,16 @@ function diagramNode(id: string): Element {
   return element;
 }
 
+/** The capacity line on a diagram node, e.g. "4 servers". */
+function capacityLine(id: string): string | null {
+  return diagramNode(id).querySelector(".diagram-node__capacity")?.textContent ?? null;
+}
+
+/** Whether the diagram has drawn a node with this id. */
+function hasDiagramNode(id: string): boolean {
+  return screen.getByRole("img", { name: "Architecture diagram" }).querySelector(`[data-node-id="${id}"]`) !== null;
+}
+
 /** The x values (ticks) each chart was last given, at creation or by setData. */
 function chartTicks(): unknown[][] {
   return uPlotMock.instances.map((instance, index) => {
@@ -383,6 +393,9 @@ describe("App", () => {
       expect(within(intro()).getByRole("heading", { level: 2 }).textContent).toBe("About Cold cache");
       expect(intro().textContent).toMatch(/tick 60/);
       expect(intro().textContent).toMatch(/illustrative/);
+      expect(within(intro()).getByText(/^When the cache fails, watch the database/).textContent).toMatch(
+        /^What to watch: When the cache fails/,
+      );
 
       click("Growing pains");
 
@@ -390,6 +403,7 @@ describe("App", () => {
       expect(intro().textContent).toMatch(/twentyfold/);
       expect(intro().textContent).toMatch(/600 ticks stand for about 6 months/);
       expect(intro().textContent).not.toMatch(/tick 60/);
+      expect(within(intro()).getByText(/^Watch the database’s utilisation/).textContent).toMatch(/^What to watch: /);
     });
   });
 
@@ -445,6 +459,31 @@ describe("App", () => {
       expect(choiceList("Choices made")).toEqual(["Tick 5: Add a database index"]);
       expect(choiceList("Pending")).toEqual([]);
       expect(within(choicesPanel()).queryByText(/Step or play to apply/)).toBeNull();
+      // The choice is a marker line at its tick on every chart. The last four
+      // charts are Growing pains'; the first four were Cold cache's.
+      expect(uPlotMock.instances).toHaveLength(8);
+      expect(markerLines().slice(-4)).toEqual(Array.from({ length: 4 }, () => [5]));
+    });
+
+    it("the diagram shows what a choice changed: a cache node, or one more app server", () => {
+      render(<App />);
+      click("Growing pains");
+      click("Step one tick");
+      expect(hasDiagramNode("cache")).toBe(false);
+      expect(capacityLine("app")).toBe("4 servers");
+
+      choose("Add a cache");
+      click("Step one tick");
+
+      expect(hasDiagramNode("cache")).toBe(true);
+      // Added at tick 1, it starts empty: it answered nothing in its first tick.
+      expect(capacityLine("cache")).toMatch(/^answers 0%, \d+% warm$/);
+
+      choose("Add an app server");
+      click("Step one tick");
+
+      expect(capacityLine("app")).toBe("5 servers");
+      expect(choiceList("Choices made")).toEqual(["Tick 1: Add a cache", "Tick 2: Add an app server"]);
     });
 
     it("a pending choice cannot be queued twice: it says Pending and the engine rejects nothing", () => {
@@ -641,6 +680,27 @@ describe("App", () => {
         expect(isOverloadedNode("db")).toBe(false);
       }
       expect(choiceList("Choices made")).toEqual(["Tick 20: Add a cache"]);
+    });
+
+    it("adding a cache at tick 200 brings the overloaded database back below 100%, once it has warmed up", () => {
+      // Recorded db utilisation: 1.51 at tick 200, 1.38 at 210, 1.00 at 236,
+      // 0.57 at 270. A cache added under load starts cold, so it takes a
+      // while; the check at 270 leaves a wide margin.
+      render(<App />);
+      click("Growing pains");
+      click("Step one tick", 200);
+      expect(isOverloadedNode("db")).toBe(true);
+
+      choose("Add a cache");
+      click("Step one tick", 11);
+      expect(screen.getByText(new RegExp(ticksRun(211, 600)))).toBeDefined();
+      expect(isOverloadedNode("db")).toBe(true);
+
+      click("Step one tick", 60);
+
+      expect(screen.getByText(new RegExp(ticksRun(271, 600)))).toBeDefined();
+      expect(choiceList("Choices made")).toEqual(["Tick 200: Add a cache"]);
+      expect(isOverloadedNode("db")).toBe(false);
     });
   });
 });

@@ -94,7 +94,7 @@ describe("ArchitectureDiagram", () => {
     const { container } = render(<ArchitectureDiagram state={state} metrics={metrics} />);
 
     const cache = nodeElement(container, "cache");
-    expect(cache.textContent).toContain("load: – (no capacity)");
+    expect(cache.textContent).toContain("load: – (unavailable)");
     expect(cache.textContent).not.toContain("busy");
     expect(cache.querySelector(".diagram-node__bar")).toBeNull();
   });
@@ -114,7 +114,7 @@ describe("ArchitectureDiagram", () => {
     expect(at(0.001).text).toContain("degraded (1% speed)");
     const stopped = at(0);
     expect(stopped.text).toContain("down");
-    expect(stopped.text).toContain("load: – (no capacity)");
+    expect(stopped.text).toContain("load: – (unavailable)");
   });
 
   it("labels each edge with the engine's flow, including retries during the cache outage", () => {
@@ -196,7 +196,7 @@ describe("ArchitectureDiagram", () => {
     expect(description).toContain("lb, Load balancer: up");
     expect(description).toMatch(/db, Database: up, 2 cores, (\d+% busy|overloaded at \d+%), [\d,.]+ rps arriving\./);
     expect(description).toContain("cache, Cache: down, answers 0% of requests and is cold, unavailable, ");
-    expect(description).not.toContain("no capacity");
+    expect(description).not.toMatch(/Cache: [^.]*busy/);
   });
 
   it("keeps every line of text above the load bar", () => {
@@ -338,9 +338,9 @@ describe("ArchitectureDiagram capacity", () => {
   });
 
   describe("in Cold cache", () => {
-    it("shows the cache's configured best case before the first tick, as there is nothing measured yet", () => {
+    it("shows a dash for what the cache answers before the first tick, as there is nothing measured yet", () => {
       const { state } = runScenario("cold-cache");
-      expect(capacityOf(state, "cache")).toBe("max 90% hits, warm");
+      expect(capacityOf(state, "cache")).toBe("answers –, warm");
       expect(capacityOf(state, "app")).toBe("6 servers");
       expect(capacityOf(state, "db")).toBe("2 cores");
     });
@@ -353,12 +353,12 @@ describe("ArchitectureDiagram capacity", () => {
       expect(capacityOf(state, "cache", metrics)).toBe(`answers ${Math.round(expected * 100)}%, warm`);
     });
 
-    it("falls back to the best case when the cache's metrics are zero or malformed", () => {
+    it("shows a dash when the cache's metrics are zero or malformed", () => {
       const { state, metrics } = coldCacheAt(30);
       expect(capacityOf(state, "cache", withNode(metrics, "cache", { servedRps: 0, forwardedRps: 0 }))).toBe(
-        "max 90% hits, warm",
+        "answers –, warm",
       );
-      expect(capacityOf(state, "cache", withNode(metrics, "cache", { servedRps: Number.NaN }))).toBe("max 90% hits, warm");
+      expect(capacityOf(state, "cache", withNode(metrics, "cache", { servedRps: Number.NaN }))).toBe("answers –, warm");
       expect(capacityOf(state, "cache", withNode(metrics, "cache", { forwardedRps: 1e9 }))).toBe("answers 0%, warm");
     });
 

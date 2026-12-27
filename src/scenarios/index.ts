@@ -56,9 +56,10 @@ const INTROS: Readonly<Record<string, ScenarioIntro>> = {
       "An online shop with 20,000 active users. Reads are “Browse products” and writes are “Place order”. " +
       "Requests go through a load balancer to six app servers, then to a cache, then to the database.",
     whatHappens:
-      "The load is steady and high. The cache answers about 8 in 10 product reads (each order invalidates a cached " +
-      "entry, so not every read can hit), so the database only sees cache misses and orders, and it copes. At about tick 60 (20 seconds at normal speed) the cache fails, and " +
-      "every read goes to the database. Later the cache comes back, but empty, and has to warm up again.",
+      "The load is steady and high. The cache answers about 7 in 10 of the requests that reach it (8 in 10 product " +
+      "reads; each order invalidates an entry), so the database only sees cache misses and orders, and it copes. " +
+      "At about tick 60 (20 seconds at normal speed) the cache fails, and every read goes to the database. " +
+      "Later the cache comes back, but empty, and has to warm up again.",
     watch:
       "When the cache fails, watch the database in the diagram and the latency and error graphs. " +
       "The event log says what happened and when.",

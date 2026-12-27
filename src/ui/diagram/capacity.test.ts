@@ -1,60 +1,65 @@
 import { describe, expect, it } from "vitest";
 
-import { cacheAnsweredShare, capacityLabel, capacityText, formatShare, warmthLabel } from "./capacity.ts";
+import { cacheAnsweredShare, capacityText, type CapacityMetrics, type CapacityNode, formatShare, warmthLabel } from "./capacity.ts";
 
-describe("capacityLabel", () => {
+/** The short form of the capacity line, as the node box shows it. */
+function labelOf(node: CapacityNode, metrics?: CapacityMetrics): string | undefined {
+  return capacityText(node, metrics)?.label;
+}
+
+describe("capacityText", () => {
   it("counts app servers, with the singular for one", () => {
-    expect(capacityLabel({ type: "appServer", config: { servers: 4 }, state: {} })).toBe("4 servers");
-    expect(capacityLabel({ type: "appServer", config: { servers: 1 }, state: {} })).toBe("1 server");
+    expect(labelOf({ type: "appServer", config: { servers: 4 }, state: {} })).toBe("4 servers");
+    expect(labelOf({ type: "appServer", config: { servers: 1 }, state: {} })).toBe("1 server");
   });
 
   it("counts database cores, with the singular for one", () => {
-    expect(capacityLabel({ type: "database", config: { cores: 2 }, state: {} })).toBe("2 cores");
-    expect(capacityLabel({ type: "database", config: { cores: 1 }, state: {} })).toBe("1 core");
-    expect(capacityLabel({ type: "database", config: { cores: 64 }, state: {} })).toBe("64 cores");
+    expect(labelOf({ type: "database", config: { cores: 2 }, state: {} })).toBe("2 cores");
+    expect(labelOf({ type: "database", config: { cores: 1 }, state: {} })).toBe("1 core");
+    expect(labelOf({ type: "database", config: { cores: 64 }, state: {} })).toBe("64 cores");
   });
 
-  it("shows a cache's configured best case and its warmth before there are metrics", () => {
-    const cache = (warmth: unknown) => capacityLabel({ type: "cache", config: { hitRate: 0.9 }, state: { warmth } });
-    expect(cache(0.35)).toBe("max 90% hits, 35% warm");
-    expect(cache(0)).toBe("max 90% hits, cold");
-    expect(cache(1)).toBe("max 90% hits, warm");
+  it("shows a dash for what a cache answers, and its warmth, before there are metrics", () => {
+    const cache = (warmth: unknown) => labelOf({ type: "cache", config: { hitRate: 0.9 }, state: { warmth } });
+    expect(cache(0.35)).toBe("answers –, 35% warm");
+    expect(cache(0)).toBe("answers –, cold");
+    expect(cache(1)).toBe("answers –, warm");
   });
 
-  it("shows only the hit rate when the cache's warmth is missing or malformed", () => {
+  it("leaves out the warmth when it is missing or malformed", () => {
     for (const state of [undefined, null, {}, { warmth: "warm" }, { warmth: Number.NaN }, { warmth: 2 }, 5]) {
-      expect(capacityLabel({ type: "cache", config: { hitRate: 0.9 }, state })).toBe("max 90% hits");
+      expect(labelOf({ type: "cache", config: { hitRate: 0.9 }, state })).toBe("answers –");
     }
   });
 
   it("shows the share of requests a cache answered itself, from served and forwarded", () => {
     const node = { type: "cache", config: { hitRate: 0.9 }, state: { warmth: 1 } };
     const up = { status: "up", factor: 1 } as const;
-    expect(capacityLabel(node, { servedRps: 1000, forwardedRps: 270, health: up })).toBe("answers 73%, warm");
-    expect(capacityLabel({ ...node, state: { warmth: 0.35 } }, { servedRps: 1000, forwardedRps: 690, health: up })).toBe(
+    expect(labelOf(node, { servedRps: 1000, forwardedRps: 270, health: up })).toBe("answers 73%, warm");
+    expect(labelOf({ ...node, state: { warmth: 0.35 } }, { servedRps: 1000, forwardedRps: 690, health: up })).toBe(
       "answers 31%, 35% warm",
     );
-    expect(capacityLabel(node, { servedRps: 1000, forwardedRps: 1000, health: up })).toBe("answers 0%, warm");
-    expect(capacityLabel(node, { servedRps: 1000, forwardedRps: 0, health: up })).toBe("answers 100%, warm");
+    expect(labelOf(node, { servedRps: 1000, forwardedRps: 1000, health: up })).toBe("answers 0%, warm");
+    expect(labelOf(node, { servedRps: 1000, forwardedRps: 0, health: up })).toBe("answers 100%, warm");
   });
 
   it("never rounds a small share to 0% or a large one to 100%", () => {
     const node = { type: "cache", config: { hitRate: 0.9 }, state: { warmth: 1 } };
-    expect(capacityLabel(node, { servedRps: 1000, forwardedRps: 999.9 })).toBe("answers 1%, warm");
-    expect(capacityLabel(node, { servedRps: 1000, forwardedRps: 0.1 })).toBe("answers 99%, warm");
+    expect(labelOf(node, { servedRps: 1000, forwardedRps: 999.9 })).toBe("answers 1%, warm");
+    expect(labelOf(node, { servedRps: 1000, forwardedRps: 0.1 })).toBe("answers 99%, warm");
   });
 
   it("shows a down cache as answering nothing, with or without metrics", () => {
     const node = { type: "cache", config: { hitRate: 0.9 }, state: { warmth: 0 } };
-    expect(capacityLabel(node, { servedRps: 950, forwardedRps: 950, health: { status: "down", factor: 1 } })).toBe("answers 0%, cold");
-    expect(capacityLabel(node, { servedRps: 0, forwardedRps: 0, health: { status: "down", factor: 1 } })).toBe("answers 0%, cold");
-    expect(capacityLabel({ ...node, health: { status: "down", factor: 1 } })).toBe("answers 0%, cold");
-    expect(capacityLabel(node, { servedRps: 0, forwardedRps: 0, health: { status: "degraded", factor: 0 } })).toBe(
+    expect(labelOf(node, { servedRps: 950, forwardedRps: 950, health: { status: "down", factor: 1 } })).toBe("answers 0%, cold");
+    expect(labelOf(node, { servedRps: 0, forwardedRps: 0, health: { status: "down", factor: 1 } })).toBe("answers 0%, cold");
+    expect(labelOf({ ...node, health: { status: "down", factor: 1 } })).toBe("answers 0%, cold");
+    expect(labelOf(node, { servedRps: 0, forwardedRps: 0, health: { status: "degraded", factor: 0 } })).toBe(
       "answers 0%, cold",
     );
   });
 
-  it("falls back to the best case, without throwing, for zero or malformed metrics", () => {
+  it("shows a dash, without throwing, for zero or malformed metrics", () => {
     const node = { type: "cache", config: { hitRate: 0.9 }, state: { warmth: 1 } };
     const malformed: unknown[] = [
       undefined,
@@ -70,13 +75,13 @@ describe("capacityLabel", () => {
       { servedRps: 100, forwardedRps: 10, health: "up" },
     ];
     for (const metrics of malformed) {
-      expect(() => capacityLabel(node, metrics as never)).not.toThrow();
+      expect(() => labelOf(node, metrics as never)).not.toThrow();
     }
     for (const metrics of malformed.slice(0, 10)) {
-      expect(capacityLabel(node, metrics as never)).toBe("max 90% hits, warm");
+      expect(labelOf(node, metrics as never)).toBe("answers –, warm");
     }
     // A malformed health is ignored; the measure still shows.
-    expect(capacityLabel(node, malformed[10] as never)).toBe("answers 90%, warm");
+    expect(labelOf(node, malformed[10] as never)).toBe("answers 90%, warm");
   });
 
   it("clamps odd but finite metrics into 0-100%", () => {
@@ -87,7 +92,7 @@ describe("capacityLabel", () => {
 
   it("describes a cache for screen readers in a full phrase", () => {
     const node = { type: "cache", config: { hitRate: 0.9 }, state: { warmth: 0.35 } };
-    expect(capacityText(node)?.description).toBe("has a configured hit rate of 90% and is 35% warm");
+    expect(capacityText(node)?.description).toBe("has answered nothing yet and is 35% warm");
     expect(capacityText(node, { servedRps: 1000, forwardedRps: 690 })?.description).toBe(
       "answers 31% of requests and is 35% warm",
     );
@@ -104,18 +109,18 @@ describe("capacityLabel", () => {
     // as 100%, and a cache answers at most hitRate × warmth of its requests,
     // so "answers 100%" only comes with "warm".
     const longest = [
-      capacityLabel({ type: "cache", config: { hitRate: 0.9 }, state: { warmth: 0.99 } }, { servedRps: 1, forwardedRps: 0.01 }),
-      capacityLabel({ type: "cache", config: { hitRate: 1 }, state: { warmth: 0 } }),
-      capacityLabel({ type: "cache", config: { hitRate: 1 }, state: { warmth: 1 } }),
-      capacityLabel({ type: "cache", config: { hitRate: 1 }, state: { warmth: 1 } }, { servedRps: 1, forwardedRps: 0 }),
+      labelOf({ type: "cache", config: { hitRate: 0.9 }, state: { warmth: 0.99 } }, { servedRps: 1, forwardedRps: 0.01 }),
+      labelOf({ type: "cache", config: { hitRate: 1 }, state: { warmth: 0.99 } }),
+      labelOf({ type: "cache", config: { hitRate: 1 }, state: { warmth: 0 } }),
+      labelOf({ type: "cache", config: { hitRate: 1 }, state: { warmth: 1 } }, { servedRps: 1, forwardedRps: 0 }),
     ];
-    expect(longest).toEqual(["answers 99%, 99% warm", "max 100% hits, cold", "max 100% hits, warm", "answers 100%, warm"]);
+    expect(longest).toEqual(["answers 99%, 99% warm", "answers –, 99% warm", "answers –, cold", "answers 100%, warm"]);
     for (const label of longest) expect(label?.length ?? 0).toBeLessThanOrEqual(21);
   });
 
   it("shows nothing for a load balancer or an unknown type", () => {
-    expect(capacityLabel({ type: "loadBalancer", config: { latencyMs: 1 }, state: {} })).toBeUndefined();
-    expect(capacityLabel({ type: "queue", config: { servers: 4 }, state: {} })).toBeUndefined();
+    expect(labelOf({ type: "loadBalancer", config: { latencyMs: 1 }, state: {} })).toBeUndefined();
+    expect(labelOf({ type: "queue", config: { servers: 4 }, state: {} })).toBeUndefined();
   });
 
   it("shows nothing, and does not throw, for a missing or malformed config", () => {
@@ -132,7 +137,7 @@ describe("capacityLabel", () => {
     ];
     for (const config of malformed) {
       for (const type of ["appServer", "database", "cache"]) {
-        expect(capacityLabel({ type, config, state: { warmth: 0.5 } })).toBeUndefined();
+        expect(labelOf({ type, config, state: { warmth: 0.5 } })).toBeUndefined();
       }
     }
   });

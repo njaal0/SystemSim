@@ -12,7 +12,7 @@ Every task ends with `npm run typecheck`, `npm run lint`, `npm test` and `npm ru
 - A choices panel lists the scenario's choices with their label and description. A choice that is not available now is shown as such, with no click effect.
 - Clicking a choice queues it. The panel says it applies at the next tick, both while playing and while paused. When it applies, the event log shows the choice and its notes, the graphs get a marker, and the panel lists it as made, with its tick.
 - The diagram shows what a choice changed: a cache appears between the app servers and the database, and the number of app servers or database cores goes up.
-- In Growing pains, an App-level test shows that adding app servers leaves the database overloaded, and that adding a cache takes it below 100% for a while.
+- In Growing pains, an App-level test shows that adding app servers leaves the database overloaded, and that adding a cache, early or once the database is already overloaded, brings it below 100%.
 - The roadmap in CLAUDE.md includes the visual design pass before the site goes public.
 
 ## Tasks

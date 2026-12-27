@@ -28,23 +28,21 @@ export interface CapacityText {
 }
 
 /**
- * A short capacity line for a node, or undefined when there is nothing to
- * show: a load balancer, an unknown type, or a config that is not as expected.
+ * Both forms of a node's capacity line, or undefined when there is nothing
+ * to show: a load balancer, an unknown type, or a config that is not as
+ * expected.
  *
  * - App server: "4 servers" (or "1 server").
  * - Database: "2 cores" (or "1 core").
  * - Cache: the share of requests it answered itself last tick and its
  *   warmth, e.g. "answers 73%, warm" or "answers 31%, 35% warm". See
- *   `cacheAnsweredShare` for the measure. A down cache answers nothing:
- *   "answers 0%, cold". Before the first tick, or when nothing reached the
- *   cache, there is no measure, so it shows the configured best case:
- *   "max 90% hits, warm".
+ *   `cacheAnsweredShare` for the measure; the Cold cache intro uses the same
+ *   one. A down cache answers nothing: "answers 0%, cold". Before the first
+ *   tick, or when nothing reached the cache, there is no measure yet, so it
+ *   shows a dash: "answers –, warm" ("has answered nothing yet and is warm").
+ *   It never shows the configured hit rate, which is a best case the cache
+ *   does not reach once writes invalidate entries.
  */
-export function capacityLabel(node: CapacityNode, metrics?: CapacityMetrics): string | undefined {
-  return capacityText(node, metrics)?.label;
-}
-
-/** Both forms of the capacity line; see `capacityLabel`. */
 export function capacityText(node: CapacityNode, metrics?: CapacityMetrics): CapacityText | undefined {
   switch (node.type) {
     case "appServer": {
@@ -115,7 +113,7 @@ function cacheText(node: CapacityNode, metrics: CapacityMetrics): CapacityText |
   const health: unknown = metrics?.health ?? node.health;
   const answered = isHealth(health) && hasNoCapacity(health) ? 0 : cacheAnsweredShare(metrics);
   if (answered === undefined) {
-    return withWarmth(`max ${formatPercent(hitRate)} hits`, `has a configured hit rate of ${formatPercent(hitRate)}`);
+    return withWarmth("answers –", "has answered nothing yet");
   }
   const shown = formatShare(answered);
   return withWarmth(`answers ${shown}`, `answers ${shown} of requests`);

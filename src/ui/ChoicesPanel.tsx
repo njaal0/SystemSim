@@ -7,7 +7,8 @@
 // and while paused (or before the first tick) it adds how to apply it.
 //
 // Choices can be made while ready, playing or paused. When idle or finished,
-// every button is disabled. A choice the engine reports as unavailable is
+// every button is disabled. The playback controls say when a run has
+// finished, so the panel does not repeat it. A choice the engine reports as unavailable is
 // disabled too, with "Not available now". A choice that is already pending
 // is disabled with "Pending", so a double-click or a second click while
 // paused cannot queue it twice (the engine would refuse the second one and
@@ -118,7 +119,6 @@ export function ChoicesPanel({ state, onChoose }: ChoicesPanelProps) {
           ))}
         </ol>
       )}
-      {status === "finished" && <p className="choices__hint">The run has finished. Reset to run it again.</p>}
     </section>
   );
 }

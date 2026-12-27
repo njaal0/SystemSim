@@ -93,6 +93,7 @@ src/
 - `docs/design/engine-interfaces.md`: the scenario format, the component contract, operations and the message API, kept in step with the code.
 - `docs/design/step-1-engine-tasks.md`: the step 1 task list and the playback assumption (3 ticks per second).
 - `docs/design/step-2-ui-tasks.md`: the step 2 task list and its done checks.
+- `docs/design/step-3-ui-tasks.md`: the step 3 task list and its done checks.
 
 ## Scenarios
 
