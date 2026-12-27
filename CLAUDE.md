@@ -12,9 +12,9 @@ SystemSim is a browser-based simulator. The user picks a scenario, watches a sys
 
 It is a portfolio project. It shows recruiters and companies what Njål knows about system development, so the code, tests and documentation are judged along with the product.
 
-- **Website and CV visitors** land in the running simulator. The link must be short, stable and readable in print, so it is a subdomain of Njål's website (ADR 0001).
+- **Website and CV visitors** land in the running simulator. The link must be short, stable and readable in print, so it is a subdomain of Njål's website, njaalnordal.no: planned as `systemsim.njaalnordal.no` (ADR 0001).
 - **GitHub visitors** land on the README. It should open with a one-line description, a screenshot or short recording, and the live link.
-- **The simulator** links back to the source code and to Njål's website.
+- **The simulator** links back to the source code and to Njål's website (https://njaalnordal.no).
 
 ## Fixed requirements
 

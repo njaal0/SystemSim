@@ -16,7 +16,7 @@ SystemSim is a portfolio project that runs in the browser. Reviewers will judge 
 - **Tests:** Vitest, which shares Vite's config and TypeScript handling.
 - **Scenario validation:** zod. A schema gives runtime validation and the static type from one definition.
 - **Lint:** ESLint with typescript-eslint and a module-boundary rule (see ADR 0003).
-- **Deployment:** a static build on a free static host (GitHub Pages, Netlify or Cloudflare Pages), served from a subdomain of Njål's website, for example `systemsim.<his-domain>`. The CV link points at the subdomain, so the host can change without the link changing.
+- **Deployment:** a static build on a free static host (GitHub Pages, Netlify or Cloudflare Pages), served from a subdomain of Njål's website, planned as `systemsim.njaalnordal.no`. The CV link points at the subdomain, so the host can change without the link changing.
 - **CI:** GitHub Actions runs typecheck, lint and tests on every push.
 - **UI language:** English.
 
