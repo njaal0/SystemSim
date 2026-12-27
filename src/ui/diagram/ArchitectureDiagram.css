@@ -1,60 +1,79 @@
-/* Architecture diagram. Neutral colours that read well on white; every state
-   is also written as text on the node, so colour is never the only signal. */
+/* Architecture diagram, in the colours of the design tokens (tokens.css).
+   Every state is also written as text on the node, so colour is never the
+   only signal. Dashes mean trouble: only degraded and down nodes are dashed. */
 
 .architecture-diagram {
-  --diagram-text: #1f2933;
-  --diagram-muted: #52606d;
-  --diagram-node-fill: #ffffff;
-  --diagram-node-border: #52606d;
-  --diagram-edge: #616e7c;
-  --diagram-bar: #3e6ea8;
-  --diagram-degraded: #8a5a00;
-  --diagram-down-fill: #e4e7eb;
-  --diagram-down-border: #323f4b;
-  --diagram-overloaded: #b42318;
-
   /* On narrow screens the SVG keeps a minimum width and this scrolls, inside
      the panel rather than widening the page. For that to work in a grid or
      flex layout, the parent must let this shrink: a grid column must be
      minmax(0, 1fr), not 1fr (whose minimum is the content's width). The app
-     shell that holds this panel comes next and must follow that rule. */
+     shell that holds this panel follows that rule. */
   min-width: 0;
   max-width: 100%;
   overflow-x: auto;
-  color: var(--diagram-text);
+  color: var(--colour-text);
 }
 
 .architecture-diagram svg {
   display: block;
+  /* Centred when the panel is wider than the graph's natural size. */
+  margin-inline: auto;
   height: auto;
-  font-family: system-ui, sans-serif;
+  font-family: var(--font-sans);
 }
 
+/* 13 px, fixed: the node layout (layout.ts) is measured for it, and at the
+   minimum scale (0.85) it is still 11 px. */
 .architecture-diagram text {
-  fill: var(--diagram-text);
+  fill: var(--colour-text);
   font-size: 13px;
 }
 
 .architecture-diagram__arrowhead {
-  fill: var(--diagram-edge);
+  fill: var(--colour-border-strong);
 }
 
 .diagram-edge path {
-  stroke: var(--diagram-edge);
+  stroke: var(--colour-border-strong);
 }
 
-/* 13 px like the nodes, so at the minimum scale (0.85) it is still 11 px. */
+/* A halo in the panel's colour around each edge label, so a label stays
+   readable where an edge line or arrowhead runs under it (a sloping edge in
+   a fan, e.g. cache to database and replica). paint-order draws the outline
+   first and the letters on top of it, so the outline only hides the line
+   around the letters. Each edge's labels come after its line in the SVG,
+   so they are painted over it. */
 .diagram-edge text {
-  fill: var(--diagram-muted);
+  fill: var(--colour-text-muted);
+  paint-order: stroke;
+  stroke: var(--colour-surface);
+  stroke-width: 4px;
+  stroke-linejoin: round;
 }
 
 .diagram-edge .diagram-edge__retries {
-  fill: var(--diagram-overloaded);
+  fill: var(--colour-overloaded);
+}
+
+/* An edge that carries only some request classes (a read replica's): a solid
+   accent line and arrowhead, and its label says which, e.g. "reads only".
+   Not dashed, because dashes mean degraded or down. */
+.diagram-edge--partial path {
+  stroke: var(--colour-accent);
+}
+
+.architecture-diagram__arrowhead--partial {
+  fill: var(--colour-accent);
+}
+
+.diagram-edge .diagram-edge__classes {
+  fill: var(--colour-accent);
+  font-weight: 600;
 }
 
 .diagram-node__box {
-  fill: var(--diagram-node-fill);
-  stroke: var(--diagram-node-border);
+  fill: var(--colour-surface);
+  stroke: var(--colour-border-strong);
   stroke-width: 1.5;
 }
 
@@ -63,53 +82,53 @@
 }
 
 .diagram-node .diagram-node__id {
-  fill: var(--diagram-muted);
+  fill: var(--colour-text-muted);
+}
+
+.diagram-node--up .diagram-node__health {
+  fill: var(--colour-healthy);
+  font-weight: 600;
 }
 
 .diagram-node__bar {
-  fill: var(--diagram-bar);
+  fill: var(--colour-accent);
 }
 
-/* Degraded: dashed border and darker amber status text. */
+/* Degraded: dashed amber border and amber status text. */
 .diagram-node--degraded .diagram-node__box {
-  stroke: var(--diagram-degraded);
+  stroke: var(--colour-degraded);
   stroke-dasharray: 6 3;
 }
 
 .diagram-node--degraded .diagram-node__health {
-  fill: var(--diagram-degraded);
+  fill: var(--colour-degraded);
   font-weight: 600;
 }
 
-/* Down: greyed-out box with a dashed border. */
+/* Down: greyed-out box with a dashed dark border. */
 .diagram-node--down .diagram-node__box {
-  fill: var(--diagram-down-fill);
-  stroke: var(--diagram-down-border);
+  fill: var(--colour-down-surface);
+  stroke: var(--colour-down);
   stroke-dasharray: 4 4;
 }
 
 .diagram-node--down .diagram-node__health {
+  fill: var(--colour-down);
   font-weight: 700;
   text-transform: uppercase;
 }
 
-/* Overloaded: thick red border, full red bar and bold load text. */
+/* Overloaded: thick red border, full red bar and bold red load text. */
 .diagram-node--overloaded .diagram-node__box {
-  stroke: var(--diagram-overloaded);
+  stroke: var(--colour-overloaded);
   stroke-width: 3;
 }
 
 .diagram-node--overloaded .diagram-node__bar {
-  fill: var(--diagram-overloaded);
+  fill: var(--colour-overloaded);
 }
 
 .diagram-node--overloaded .diagram-node__load {
-  fill: var(--diagram-overloaded);
+  fill: var(--colour-overloaded);
   font-weight: 700;
-}
-
-/* An edge that carries only some request classes (a read replica's): dashed,
-   and its label says which, e.g. "reads only". */
-.diagram-edge--some-classes path {
-  stroke-dasharray: 6 4;
 }

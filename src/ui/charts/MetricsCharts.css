@@ -1,10 +1,12 @@
 /* One column on phones, two from 768 px. min-width: 0 lets the grid items
-   shrink below the canvas width, so nothing overflows sideways. */
+   shrink below the canvas width, so nothing overflows sideways. Colours
+   come from the design tokens (tokens.css); the lines themselves from
+   colours.ts, which reads the same palette. */
 .metrics-charts {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 1rem;
-  color: #1a1a1a;
+  gap: var(--space-5) var(--space-6);
+  color: var(--colour-text);
 }
 
 @media (min-width: 768px) {
@@ -16,15 +18,18 @@
 .metrics-charts__key {
   grid-column: 1 / -1;
   margin: 0;
-  font-size: 0.875rem;
+  font-size: var(--font-size-sm);
+  color: var(--colour-text-muted);
 }
 
 .metrics-charts__incident {
-  color: #a0457a; /* darker than the line colour, for readable text on white */
+  color: var(--colour-incident);
+  font-weight: 600;
 }
 
 .metrics-charts__choice {
-  color: #007a5a;
+  color: var(--colour-choice);
+  font-weight: 600;
 }
 
 .metrics-charts__chart {
@@ -33,13 +38,15 @@
 }
 
 .metrics-charts__chart h3 {
-  margin: 0 0 0.25rem;
-  font-size: 1rem;
+  margin: 0 0 var(--space-2);
+  font-size: var(--font-size-sm);
+  font-weight: 600;
 }
 
 .metrics-charts__chart figcaption {
-  font-size: 0.8125rem;
-  color: #444;
+  margin-top: var(--space-1);
+  font-size: var(--font-size-xs);
+  color: var(--colour-text-muted);
 }
 
 .uplot-chart {

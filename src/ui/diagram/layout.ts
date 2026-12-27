@@ -29,8 +29,38 @@ export const NODE_BAR_GAP = 3;
 export const NODE_BAR_HEIGHT = 6;
 export const NODE_BAR_INSET = 1;
 
-/** Size of a node box, in SVG units: its lines of text, then the load bar. */
-export const NODE_WIDTH = 160;
+/** Size of the node text, in SVG units (ArchitectureDiagram.css sets it to 13 px). */
+export const NODE_FONT_SIZE = 13;
+/** Where each line of node text starts, from the box's left edge; the same room is kept on the right. */
+export const NODE_TEXT_INSET = 10;
+/**
+ * The longest line of node text, in characters: the capacity line's limit
+ * (capacity.ts and its tests), e.g. "answers 99%, 99% warm". The other lines
+ * are no longer: "load: – (unavailable)" is also 21, "degraded (99% speed)"
+ * 20, and ids are cut at 16 (labels.ts).
+ */
+export const NODE_TEXT_MAX_CHARS = 21;
+/**
+ * The average width of a character of node text, in ems, chosen with room
+ * for wide fonts. The text uses the system font, so its width depends on the
+ * visitor's machine. Measured in Chromium at 13 px, "answers 99%, 99% warm"
+ * is 154 units in macOS's system-ui (0.56 em a character) and 147 in Arial
+ * (0.54 em). DejaVu Sans, the usual system font on Linux (and so in CI), is
+ * wider: about 165 units by its glyph widths (0.60 em).
+ */
+export const NODE_CHAR_WIDTH_EM = 0.6;
+
+/**
+ * Size of a node box, in SVG units: its lines of text, then the load bar.
+ *
+ * The width is derived from the longest line, so it changes with the label
+ * limit instead of being tuned by hand: the inset on both sides plus 21
+ * characters at 0.6 em, rounded up (184 units). The box used to be 160
+ * units, and "answers 40%, 56% warm" ran 3 to 4 units past its right edge.
+ * A smaller left inset would also have stopped that, but only by putting
+ * the text against the right border, and a wider font would still overflow.
+ */
+export const NODE_WIDTH = Math.ceil(2 * NODE_TEXT_INSET + NODE_TEXT_MAX_CHARS * NODE_CHAR_WIDTH_EM * NODE_FONT_SIZE);
 export const NODE_HEIGHT =
   NODE_FIRST_BASELINE +
   (NODE_LINE_COUNT - 1) * NODE_LINE_HEIGHT +

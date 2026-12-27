@@ -12,6 +12,7 @@ import { usePlayback } from "./playback/index.ts";
 import { ScenarioIntro } from "./ScenarioIntro.tsx";
 import { ScenarioPicker } from "./ScenarioPicker.tsx";
 import { getScenario, scenarios } from "../scenarios/index.ts";
+import "./tokens.css";
 import "./App.css";
 
 export const SOURCE_URL = "https://github.com/njaal0/SystemSim";

@@ -111,7 +111,7 @@ export function ChoicesPanel({ state, onChoose }: ChoicesPanelProps) {
       {made.length === 0 ? (
         <p className="choices__empty">None yet.</p>
       ) : (
-        <ol className="choices__list" role="list" aria-labelledby="choices-made-heading">
+        <ol className="choices__list choices__list--made" role="list" aria-labelledby="choices-made-heading">
           {made.map((entry, index) => (
             <li key={index}>
               Tick {entry.tick}: {entry.text}

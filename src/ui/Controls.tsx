@@ -37,7 +37,11 @@ export function Controls({ state, onPlay, onPause, onStep, onReset, onSpeed }: C
       <h2 id="controls-heading">Playback</h2>
       <div className="controls">
         <div className="controls__group">
-          <button type="button" {...softDisabled(!loaded || finished, playing ? onPause : onPlay)}>
+          <button
+            type="button"
+            className="button--primary"
+            {...softDisabled(!loaded || finished, playing ? onPause : onPlay)}
+          >
             {playing ? "Pause" : "Play"}
           </button>
           <button type="button" {...softDisabled(!loaded || finished || playing, onStep)}>
@@ -47,7 +51,7 @@ export function Controls({ state, onPlay, onPause, onStep, onReset, onSpeed }: C
             Reset
           </button>
         </div>
-        <div className="controls__group" role="group" aria-label="Speed">
+        <div className="controls__group controls__group--speed" role="group" aria-label="Speed">
           {SPEEDS.map((option) => (
             <button
               key={option}

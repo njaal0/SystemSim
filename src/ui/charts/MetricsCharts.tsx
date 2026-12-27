@@ -34,8 +34,26 @@ const DEFAULT_TIME_LABEL = "Simulated time (s)";
 
 type ChartOptions = UPlotChartProps["options"];
 
-/** y scales start at 0, so a small change does not look like a big one. */
-const fromZero: uPlot.Range.Function = (_chart, _min, max) => [0, Number.isFinite(max) && max > 0 ? max * 1.1 : 1];
+/**
+ * The lowest top a y scale gets, in the chart's unit (ms, %, rps, USD).
+ *
+ * Without it, a tiny maximum becomes the whole scale. The engine can report
+ * floating-point residue instead of an exact 0 (e.g. an error rate of
+ * 1e-17 %), and a scale from 0 to 1.1e-17 drew that flat zero line at the top
+ * of the plot, like a real failure, with every axis label rounded to "0".
+ * From 0 to at least 1, uPlot's labels (0, 0.2, 0.4, ...) are readable and a
+ * near-zero value sits on the zero line.
+ */
+const MIN_SCALE_TOP = 1;
+
+/**
+ * y scales start at 0, so a small change does not look like a big one, and
+ * go 10% above the highest value, but never below MIN_SCALE_TOP.
+ */
+const fromZero: uPlot.Range.Function = (_chart, _min, max) => [
+  0,
+  Number.isFinite(max) ? Math.max(max * 1.1, MIN_SCALE_TOP) : MIN_SCALE_TOP,
+];
 
 /** Like fromZero, but never above 100, so a full failure does not show 110%. */
 const percentFromZero: uPlot.Range.Function = (chart, min, max, scaleKey) => {

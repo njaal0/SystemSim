@@ -26,6 +26,9 @@ export default defineConfig({
           include: ["src/ui/**/*.test.{ts,tsx}"],
           environment: "jsdom",
           setupFiles: ["src/ui/test-setup.ts"],
+          // Vitest replaces CSS with an empty string by default. Style tests
+          // read a stylesheet's text with a `?raw` import, so let those through.
+          css: { include: [/\.css\?raw$/] },
         },
       },
     ],
