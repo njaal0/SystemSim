@@ -35,7 +35,7 @@ Raise a concern rather than quietly changing these.
 
 ## Stack
 
-Strict TypeScript, React with Vite, Vitest, ESLint (flat config), zod for runtime validation. SVG for the architecture diagram and uPlot for graphs, both still to come. Deployed as a static site. The UI is in English. See ADR 0001.
+Strict TypeScript, React with Vite, Vitest with Testing Library (UI tests run in jsdom, everything else in Node), ESLint (flat config), zod for runtime validation. SVG for the architecture diagram and uPlot for graphs. Deployed as a static site. The UI is in English. See ADR 0001.
 
 ```sh
 npm ci
@@ -54,7 +54,7 @@ CI (`.github/workflows/ci.yml`) runs `npm ci`, typecheck, lint, test and build o
 src/
   engine/     pure TypeScript simulation: no DOM, no React, deterministic
   scenarios/  scenario data (JSON) and their tests
-  ui/         React app (placeholder so far)
+  ui/         React app: playback, diagram, graphs, page shell
 ```
 
 **Boundaries (ADR 0003).** `ui → engine`, `ui → scenarios` and `scenarios → engine`, nothing else. Other modules import the engine only through `src/engine/index.ts`. ESLint enforces this, and the engine has its own tsconfig with no DOM lib. `tests/boundaries.test.ts` proves the rules work.
@@ -74,15 +74,25 @@ src/
 | `simulation/` | The core: per-tick graph evaluation, retries, operations, incidents, end-to-end metrics (ADR 0004). It never names a component type, which `tests/simulation-genericity.test.ts` enforces |
 | `choices/` | User choices as recipes that produce operations: add app server, upgrade database, add index, add cache |
 
+**Inside the UI (ADR 0005):**
+
+| Path | Role |
+|---|---|
+| `App.tsx`, `Controls.tsx`, `ScenarioPicker.tsx`, `EventLog.tsx`, `App.css` | The page: header and links, scenario picker, playback controls, event log; stacks into one column below 768 px |
+| `playback/` | A pure reducer over `handle()` and the `usePlayback` hook: a 333 ms timer, 1× = 3 ticks per second, up to 8×. Choices are queued and apply at the start of the next tick |
+| `diagram/` | Layered SVG layout and the architecture diagram: health, load, arrivals, and first attempts plus retries on each edge (`TickMetrics.edges`) |
+| `charts/` | uPlot graphs: latency with the 500 ms target, error rate, throughput including requests waiting to retry, illustrative cost, with incident and choice markers |
+
 **Extension points.**
 - *Component type:* one module, one line in `components/registry.ts`, its tests and later its UI. If it needs more than that, revisit the boundaries.
 - *Choice:* one module in `choices/` and its registration.
 - *Scenario:* a JSON file in `src/scenarios/` that uses existing components and incidents. It needs no engine change.
 
 **Key documents.**
-- `docs/adr/0001`–`0004`: stack and hosting, the flow-based engine, module boundaries, end-to-end latency.
+- `docs/adr/0001`–`0005`: stack and hosting, the flow-based engine, module boundaries, end-to-end latency, UI state and playback.
 - `docs/design/engine-interfaces.md`: the scenario format, the component contract, operations and the message API, kept in step with the code.
 - `docs/design/step-1-engine-tasks.md`: the step 1 task list and the playback assumption (3 ticks per second).
+- `docs/design/step-2-ui-tasks.md`: the step 2 task list and its done checks.
 
 ## Scenarios
 
@@ -98,7 +108,7 @@ Both use an online shop: reads are "Browse products" and writes are "Place order
 Build order:
 
 1. **Engine and tests, no UI:** done. Tasks are in `docs/design/step-1-engine-tasks.md`. Scenario and graph sizes are capped in `src/engine/scenario/limits.ts`, so no input can run the engine out of memory or into a hang.
-2. Diagram and graphs.
+2. **Diagram and graphs:** done. Tasks are in `docs/design/step-2-ui-tasks.md`.
 3. Growing pains in the UI.
 4. Cold cache in the UI.
 5. Debriefs, the assumptions page, README, deployment, and share metadata (title, description, preview image).
@@ -129,7 +139,7 @@ Build order:
 
 - **Wasted work and retry storms.** Timed-out work currently costs the server nothing, so retries add load and slow recovery but cannot cause a retry storm. This must be modelled before the retry-storm scenario (ADR 0002).
 - **Delayed choices.** Upgrades and other choices take effect instantly. A provisioning delay or failover would be more realistic.
-- **UI:** draw a latency-target line on graphs, since p99 is capped at the timeout when saturated. In Growing pains, where time is compressed, show rates rather than totals. Show database arrivals and utilisation so cache warm-up is visible.
+- **UI:** a phone-width diagram scrolls sideways inside its panel; a vertical layout would avoid that. Two arcs over the same columns would overlap (no scenario has one yet). The graphs' dash patterns are not rebuilt if the screen's pixel density changes.
 - **Revived load is trusted.** `step` re-checks a revived state's graph and ids but not its load pattern or traffic multiplier, so a hand-edited state can still overflow the offered rate. The scenario schema caps both at load.
 - **Removing a node** with a backlog drops those queued requests from the conservation sum. This is documented and pinned by a test.
 
