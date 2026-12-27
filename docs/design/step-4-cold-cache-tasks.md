@@ -10,6 +10,7 @@ Every task ends with `npm run typecheck`, `npm run lint`, `npm test` and `npm ru
 
 - **A read replica is its own node.** Edges can be limited to request classes (`classes: ["read"]`). A node splits each class equally over the outgoing edges that carry it. So a replica edge that carries reads spreads reads over the database and the replica, while orders still go only to the database.
 - **The crashed cache still comes back on its own at tick 120**, empty. "Restart the cache" brings it back sooner, still empty.
+- **Upgrading the database upgrades each read replica too**, and an index reaches the replicas, so a replica never becomes a bottleneck that no choice can fix.
 - **Load shedding turns away part of the browsing and lets every order through.** It can be switched off again.
 
 ## Done when
@@ -34,9 +35,9 @@ Every task ends with `npm run typecheck`, `npm run lint`, `npm test` and `npm ru
 |---|---|---|
 | 1 | **Per-class edge routing (engine core).** Optional `classes` on edges (non-empty, no duplicates). `step` splits each class over the edges that carry it; `paths.ts` traces each class over its own edges. A new `addEdge` operation. `insertNode` on an edge limited to some classes is rejected with a clear message. A graph check rejects a node with outgoing edges that has no edge for some class. ADR 0004 and `engine-interfaces.md` updated. | Unit tests for routing, paths, retries, edge metrics, conservation, `addEdge`, `insertNode` and the graph check. Existing scenarios give the same numbers (calibration tests unchanged). |
 | 2 | **Read replica.** A `readReplica` component type (reuses the database's queue; label "Read replica"; no write-apply cost and no lag, both listed as assumptions). An `addReadReplica` choice: a replica as big as the database, with a reads-only edge from the database's upstream node, copying that edge's retries. `addCache` after a replica puts the cache in front of both. In both scenarios' choices. | Component and choice tests; Growing pains and Cold cache story tests as listed above. |
-| 3 | **Shedding, restart and no-op incidents.** The load balancer gets `shedReadShare` (0–1): that share of reads fails at once, with no latency. Choices `shedBrowsing` and `stopShedding`. A `restartCache` choice, available while a cache is down and has lost its contents (not in the crash tick itself). An incident whose operations change nothing is reported as having no effect. Cold cache's choices and story tests. | Component, choice and event tests; the Cold cache story tests listed above; calibration updated. |
+| 3 | **Shedding, restart and no-op incidents.** The load balancer gets `shedReadShare` (0–1): that share of reads fails at once, with no latency. Choices `shedBrowsing` and `stopShedding`. A `restartCache` choice, available while a cache is down and has lost its contents, warmth 0 (not in the crash tick itself). An incident whose operations change nothing is reported as having no effect. Cold cache's choices and story tests. | Component, choice and event tests; the Cold cache story tests listed above; calibration updated. |
 | 4 | **UI.** Diagram: the replica as its own box, a "reads only" note on such edges, shedding on the load balancer's capacity line. Event log wording for a no-op incident. Cold cache intro. App-level story tests for Cold cache. | Component tests and App tests through the real engine. |
-| 5 | **Docs.** CLAUDE.md (scenarios, status, follow-ups), ADRs, this file marked done. | CLAUDE.md matches the code. |
+| 5 | **Docs.** CLAUDE.md (scenarios, status, follow-ups), ADRs. | CLAUDE.md matches the code. |
 
 **Order:** 1, then 2, then 3 (both touch the choices registry and the scenario files), then 4, then 5.
 

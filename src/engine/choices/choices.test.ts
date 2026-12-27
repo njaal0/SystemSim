@@ -162,10 +162,63 @@ describe("upgradeDatabase", () => {
     expect(upgradeDatabase.isAvailable(withConfig("db", { cores: 64 }))).toBe(false);
   });
 
-  it("notes the ceiling and the downtime", () => {
-    expect(upgradeDatabase.notes).toHaveLength(2);
+  it("upgrades a read replica too, scaling its cores with the database's", () => {
+    const replicated = choose(sim(), "addReadReplica");
+    expect(upgradeDatabase.operations(replicated)).toEqual([
+      { op: "setConfig", node: "db", patch: { cores: 8 } },
+      { op: "setConfig", node: "replica", patch: { cores: 8 } },
+    ]);
+    const upgraded = choose(choose(replicated, "upgradeDatabase"), "upgradeDatabase");
+    expect(firstNodeOfType(upgraded, "database")?.config).toMatchObject({ cores: 16 });
+    expect(firstNodeOfType(upgraded, "readReplica")?.config).toMatchObject({ cores: 16 });
+  });
+
+  it("doubles each replica's own cores, capped, and leaves a replica already at the cap alone", () => {
+    const nodes: Nodes = [
+      ...SHOP_NODES,
+      { id: "replica", type: "readReplica", config: { cores: 40 } },
+      { id: "replica-2", type: "readReplica", config: { cores: 64 } },
+      { id: "replica-3", type: "readReplica", config: { cores: 2 } },
+    ];
+    const edges: Edges = [
+      ...SHOP_EDGES,
+      { from: "app", to: "replica", classes: ["read"] },
+      { from: "app", to: "replica-2", classes: ["read"] },
+      { from: "app", to: "replica-3", classes: ["read"] },
+    ];
+    expect(upgradeDatabase.operations(sim(nodes, edges))).toEqual([
+      { op: "setConfig", node: "db", patch: { cores: 8 } },
+      { op: "setConfig", node: "replica", patch: { cores: 64 } },
+      { op: "setConfig", node: "replica-3", patch: { cores: 4 } },
+    ]);
+  });
+
+  it("is unavailable once the database is at the cap, even if a replica is smaller (only possible in a hand-edited state)", () => {
+    const nodes: Nodes = [
+      ...SHOP_NODES.map((n) => (n.id === "db" ? { ...n, config: { cores: 64 } } : n)),
+      { id: "replica", type: "readReplica", config: { cores: 4 } },
+    ];
+    const edges: Edges = [...SHOP_EDGES, { from: "app", to: "replica", classes: ["read"] }];
+    expect(upgradeDatabase.isAvailable(sim(nodes, edges))).toBe(false);
+    expect(upgradeDatabase.operations(sim(nodes, edges))).toEqual([]);
+  });
+
+  it("gives the same database and replica either way round: replica then upgrade, or upgrade then replica", () => {
+    const configs = (state: SimState) => [
+      firstNodeOfType(state, "database")?.config,
+      firstNodeOfType(state, "readReplica")?.config,
+    ];
+    const replicaFirst = choose(choose(sim(), "addReadReplica"), "upgradeDatabase");
+    const upgradeFirst = choose(choose(sim(), "upgradeDatabase"), "addReadReplica");
+    expect(configs(replicaFirst)).toEqual(configs(upgradeFirst));
+    expect(firstNodeOfType(replicaFirst, "readReplica")?.config).toMatchObject({ cores: 8 });
+  });
+
+  it("notes the ceiling, the downtime and that a replica is upgraded too", () => {
+    expect(upgradeDatabase.notes).toHaveLength(3);
     expect(upgradeDatabase.notes[0]).toMatch(/ceiling/);
     expect(upgradeDatabase.notes[1]).toMatch(/failover or some downtime/);
+    expect(upgradeDatabase.notes[2]).toBe("A read replica is upgraded too, so it stays as big as the database, and costs as much.");
   });
 });
 
@@ -399,12 +452,11 @@ describe("shedBrowsing and stopShedding", () => {
     expect(stopShedding.isAvailable(shedding)).toBe(false);
   });
 
-  it("notes visitors leaving or coming back, protecting orders, that it stays on, and the error rate", () => {
-    expect(shedBrowsing.notes).toHaveLength(4);
+  it("notes visitors leaving or coming back, that it stays on, and the error rate", () => {
+    expect(shedBrowsing.notes).toHaveLength(3);
     expect(shedBrowsing.notes[0]).toMatch(/does not model them coming back/);
-    expect(shedBrowsing.notes[1]).toMatch(/protects orders/);
-    expect(shedBrowsing.notes[2]).toMatch(/stays on until you stop it/);
-    expect(shedBrowsing.notes[3]).toBe(
+    expect(shedBrowsing.notes[1]).toMatch(/stays on until you stop it/);
+    expect(shedBrowsing.notes[2]).toBe(
       "Turned-away views count as failed requests, so the error rate goes up while it is on.",
     );
   });
@@ -469,11 +521,11 @@ describe("restartCache", () => {
     expect(metrics.events.find((e) => e.kind === "rejected")?.text).toBe('"Restart the cache" is not available right now');
     expect(metrics.nodes["cache"]?.health.status).toBe("down");
     expect(next.nodes.find((n) => n.id === "cache")?.state).toMatchObject({ warmth: 0 });
-    // From the next tick on, the cache has lost its contents and can be restarted.
+    // From the next tick on, the cache has warmth 0 and can be restarted.
     expect(restartCache.isAvailable(next)).toBe(true);
   });
 
-  it("is one setHealth up on the first cache that is down and has lost its contents", () => {
+  it("is one setHealth up on the first cache that is down and has warmth 0", () => {
     const nodes: Nodes = [...CACHE_NODES, { id: "cache-b", type: "cache", config: {} }];
     const edges: Edges = [...CACHE_EDGES, { from: "app", to: "cache-b" }, { from: "cache-b", to: "db" }];
     // Each crash is followed by one tick down, in which the cache empties.
@@ -611,7 +663,7 @@ describe("addReadReplica", () => {
   it("notes replication lag, the cost and that writes still go to one database", () => {
     expect(addReadReplica.notes).toEqual([
       "The copy runs slightly behind the database, so a product page can show a slightly old stock count or price for a moment.",
-      "It is as big as the database is now, and costs as much.",
+      "It is as big as the database, and costs as much.",
       "Every order still goes to the one database, so it does not help with writes.",
     ]);
   });

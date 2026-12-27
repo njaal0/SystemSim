@@ -69,19 +69,19 @@ src/
 | `api.ts` | `handle(engine, command) → { engine, events }`: the pure message API the UI uses. It never throws, so it can move into a Web Worker |
 | `session.ts` | Binds the choices registry to the core |
 | `queueing.ts` | M/M/c (Erlang C) maths, the fluid backlog, timeouts (ADR 0002) |
-| `scenario/` | The versioned scenario format: zod schema, graph checks, migrations, size limits (`limits.ts`) |
-| `components/` | One `ComponentType` contract and a single registry: load balancer, app server, cache, database |
-| `simulation/` | The core: per-tick graph evaluation, retries, operations, incidents, end-to-end metrics (ADR 0004). It never names a component type, which `tests/simulation-genericity.test.ts` enforces |
-| `choices/` | User choices as recipes that produce operations: add app server, upgrade database, add index, add cache |
+| `scenario/` | The versioned scenario format: zod schema, graph checks, migrations, size limits (`limits.ts`), request classes on edges (`edgeClasses.ts`) |
+| `components/` | One `ComponentType` contract and a single registry: load balancer (which can shed a share of reads), app server, cache, database, read replica |
+| `simulation/` | The core: per-tick graph evaluation, routing by request class, retries, operations, incidents (marked `noEffect` when they change nothing), end-to-end metrics (ADR 0004). It never names a component type, which `tests/simulation-genericity.test.ts` enforces |
+| `choices/` | User choices as recipes that produce operations: add app server, upgrade database, add index, add cache, add read replica, restart cache, shed browsing and stop shedding |
 
 **Inside the UI (ADR 0005):**
 
 | Path | Role |
 |---|---|
-| `App.tsx`, `Controls.tsx`, `ScenarioPicker.tsx`, `ScenarioIntro.tsx`, `ChoicesPanel.tsx`, `EventLog.tsx`, `App.css` | The page: header and links, scenario picker and intro, playback controls, the choices panel (queued, pending and made choices), event log; stacks into one column below 768 px, with the diagram right below the controls |
+| `App.tsx`, `Controls.tsx`, `ScenarioPicker.tsx`, `ScenarioIntro.tsx`, `ChoicesPanel.tsx`, `EventLog.tsx`, `App.css` | The page: header and links, scenario picker and intro, playback controls, the choices panel (queued, pending and made choices), event log (an incident that changed nothing is quoted as such); stacks into one column below 768 px, with the diagram right below the controls |
 | `playback/` | A pure reducer over `handle()` and the `usePlayback` hook: a 333 ms timer, 1× = 3 ticks per second, up to 8×. Choices are queued and apply at the start of the next tick |
-| `diagram/` | Layered SVG layout and the architecture diagram: health, load, arrivals, capacity (servers, cores, the share of requests a cache answered and its warmth), and first attempts plus retries on each edge (`TickMetrics.edges`) |
-| `charts/` | uPlot graphs: latency with the 500 ms target, error rate, throughput including requests waiting to retry, illustrative cost, with incident and choice markers |
+| `diagram/` | Layered SVG layout and the architecture diagram: health, load, arrivals, capacity (servers, cores, the share of requests a cache answered and its warmth, load shedding), first attempts plus retries on each edge (`TickMetrics.edges`), and which edges carry reads only |
+| `charts/` | uPlot graphs: latency with the 500 ms target, error rate, throughput including requests waiting to retry, illustrative cost, with incident and choice markers (not for incidents that changed nothing) |
 
 **Extension points.**
 - *Component type:* one module, one line in `components/registry.ts`, its tests and later its UI. If it needs more than that, revisit the boundaries.
@@ -94,13 +94,14 @@ src/
 - `docs/design/step-1-engine-tasks.md`: the step 1 task list and the playback assumption (3 ticks per second).
 - `docs/design/step-2-ui-tasks.md`: the step 2 task list and its done checks.
 - `docs/design/step-3-ui-tasks.md`: the step 3 task list and its done checks.
+- `docs/design/step-4-cold-cache-tasks.md`: the step 4 task list, its decisions and done checks.
 
 ## Scenarios
 
 Both use an online shop: reads are "Browse products" and writes are "Place order". The format supports other apps through the scenario's `app` labels.
 
-- **Cold cache:** steady high load. The cache fails and exposes an undersized database that is already indexed. Something goes wrong after about 20 seconds of playback.
-- **Growing pains:** 1,000 to 20,000 users. The database becomes the bottleneck. Adding app servers does not help; an index, a cache or a bigger database each help, with different costs and side effects.
+- **Cold cache:** steady high load. The cache fails and exposes an undersized database that is already indexed. Something goes wrong after about 20 seconds of playback. The cache comes back by itself at tick 120, empty. Responses, each with its own cost and side effects: restart the cache (back sooner, but cold, so the database stays overloaded while it warms), shed browsing (the database copes and no order fails, but more requests are turned away in total than doing nothing loses to timeouts, and it stays on until stopped), a read replica (most of the overload goes, but the database stays just above 100% because every order still reaches it), a bigger database (fixes it, costs more), or an app server (does not help).
+- **Growing pains:** 1,000 to 20,000 users. The database becomes the bottleneck. Adding app servers does not help; an index, a cache, a read replica or a bigger database each help, with different costs and side effects. A replica only buys time until growth overtakes it.
 
 `src/scenarios/scenarios.test.ts` checks each story by comparing outcomes, e.g. that a cache gives fewer errors than an index. `scenarios.calibration.test.ts` records the exact numbers. Updating it is expected when the model is tuned.
 
@@ -111,7 +112,7 @@ Build order:
 1. **Engine and tests, no UI:** done. Tasks are in `docs/design/step-1-engine-tasks.md`. Scenario and graph sizes are capped in `src/engine/scenario/limits.ts`, so no input can run the engine out of memory or into a hang.
 2. **Diagram and graphs:** done. Tasks are in `docs/design/step-2-ui-tasks.md`.
 3. **Growing pains in the UI:** done. Tasks are in `docs/design/step-3-ui-tasks.md`. Scenario intros live in `src/scenarios/index.ts` as UI text, outside the engine's scenario format.
-4. Cold cache in the UI.
+4. **Cold cache in the UI:** done. Tasks are in `docs/design/step-4-cold-cache-tasks.md`. Edges can carry only some request classes, which a read replica needs; the engine's numbers decide the outcomes: the scenario files were not tuned to favour a choice, and the shedding share (6 in 10) is the smallest measured share that keeps the database below 100%.
 5. A visual design pass to modernise the UI, then debriefs, the assumptions page, README with screenshots, deployment, and share metadata (title, description, preview image). The design pass comes first so the screenshots and the public site show the finished look.
 6. Side-by-side comparison.
 7. More scenarios: ticket release (sudden spike), retry storm, premature microservices.
@@ -138,10 +139,11 @@ Build order:
 
 ## Known follow-ups
 
-- **Wasted work and retry storms.** Timed-out work currently costs the server nothing, so retries add load and slow recovery but cannot cause a retry storm. This must be modelled before the retry-storm scenario (ADR 0002).
+- **Wasted work and retry storms.** Timed-out work currently costs the server nothing, so retries add load and slow recovery but cannot cause a retry storm. This must be modelled before the retry-storm scenario (ADR 0002). It is also why load shedding looks worse in Cold cache than it often is in real outages.
 - **Assumptions page notes from step 3.** In Growing pains, each tick shows one second of traffic at that point in the growth, but backlogs and cache warm-up carry over between ticks as if they were consecutive seconds. A cache's configured hit rate is a best case: orders invalidate entries, so it answers less (the diagram shows the measured share).
-- **Delayed choices.** Upgrades and other choices take effect instantly. A provisioning delay or failover would be more realistic.
-- **UI:** a phone-width diagram scrolls sideways inside its panel; a vertical layout would avoid that. Two arcs over the same columns would overlap (no scenario has one yet). The graphs' dash patterns are not rebuilt if the screen's pixel density changes.
+- **Assumptions page notes from step 4** (all in ADR 0002): a read replica does no work to apply writes and has no lag in the numbers; cache invalidation follows the share of writes, so shedding reads lowers the cache's hit rate on the remaining reads, which real caches would not do; turned-away visitors never come back; a node splits each request class equally over its edges, whatever the capacity behind them (the upgrade and index choices keep a replica matching the database).
+- **Delayed choices.** Upgrades and other choices take effect instantly. A provisioning delay or failover would be more realistic, and would make upgrading the database less of an instant fix in Cold cache.
+- **UI:** a phone-width diagram scrolls sideways inside its panel; a vertical layout would avoid that. Two arcs over the same columns would overlap (no scenario has one yet). The graphs' dash patterns are not rebuilt if the screen's pixel density changes. A reads-only edge is dashed, which elsewhere means trouble; revisit in the design pass.
 - **Revived load is trusted.** `step` re-checks a revived state's graph and ids but not its load pattern or traffic multiplier, so a hand-edited state can still overflow the offered rate. The scenario schema caps both at load.
 - **Removing a node** with a backlog drops those queued requests from the conservation sum. This is documented and pinned by a test.
 

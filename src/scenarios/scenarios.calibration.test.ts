@@ -19,6 +19,8 @@ const GROWING_PAINS_RUNS: ReadonlyArray<[string, string[]]> = [
   ["upgradeDatabase", ["upgradeDatabase"]],
   ["index + cache", ["addDatabaseIndex", "addCache"]],
   ["upgrade twice", ["upgradeDatabase", "upgradeDatabase"]],
+  ["addReadReplica", ["addReadReplica"]],
+  ["replica + upgrade", ["addReadReplica", "upgradeDatabase"]],
 ];
 
 function growingPainsTable(atTick: number): string {
@@ -35,7 +37,9 @@ describe("calibration: Growing pains", () => {
       addCache                     114    0.003       1629   338    1.18
       upgradeDatabase              321    0.168      81992   378    2.05
       index + cache                  0    0.000          0   344    0.75
-      upgrade twice                  0    0.000          0   538    1.02"
+      upgrade twice                  0    0.000          0   538    1.02
+      addReadReplica               366    0.171      82699   428    2.30
+      replica + upgrade             75    0.003       2033   588    1.15"
     `);
   });
 
@@ -48,7 +52,9 @@ describe("calibration: Growing pains", () => {
       addCache                     184    0.006       2217   338    1.18
       upgradeDatabase              355    0.168      82094   378    2.05
       index + cache                 33    0.001        103   344    1.17
-      upgrade twice                 33    0.001        103   538    1.17"
+      upgrade twice                 33    0.001        103   538    1.17
+      addReadReplica               403    0.171      82804   428    2.30
+      replica + upgrade            108    0.004       2136   588    1.17"
     `);
   });
 });
@@ -62,6 +68,8 @@ describe("calibration: Cold cache", () => {
       ["addAppServer @30", ["addAppServer"], 30],
       ["restartCache @61", ["restartCache"], 61],
       ["shedBrowsing @60", ["shedBrowsing"], 60],
+      ["addReadReplica @30", ["addReadReplica"], 30],
+      ["addReadReplica @70", ["addReadReplica"], 70],
     ];
     expect(table(runs.map(([name, choices, atTick]) => [name, outcome(run(coldCache, choices, atTick))]))).toMatchInlineSnapshot(`
       "run                    p99>500ms mean-err fail-req-s cost$ db-util
@@ -70,7 +78,9 @@ describe("calibration: Cold cache", () => {
       upgradeDatabase @70           13    0.005       1300   494    2.31
       addAppServer @30             139    0.090      26962   449    2.31
       restartCache @61              80    0.026       7964   414    2.18
-      shedBrowsing @60               0    0.432     129600   414    0.93"
+      shedBrowsing @60               0    0.432     129600   414    0.93
+      addReadReplica @30            86    0.000          0   550    1.03
+      addReadReplica @70            95    0.008       2524   550    2.31"
     `);
   });
 });

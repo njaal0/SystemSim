@@ -108,6 +108,10 @@ describe("intro facts match the scenario files", () => {
     expect(back.operations).toEqual([{ op: "setHealth", node: "cache", health: "up" }]);
   });
 
+  it("Cold cache: says there are several ways to respond", () => {
+    expect(introText("cold-cache")).toContain("There are several ways to respond:");
+  });
+
   it("Cold cache: names every choice the scenario offers, so none is singled out by leaving it out", () => {
     const text = introText("cold-cache").toLowerCase();
     const loaded = handle(null, { type: "load", scenario: coldCache }).events.find((event) => event.type === "loaded");
@@ -305,6 +309,25 @@ describe("Growing pains", () => {
       expect(utilisations(replicaFirst, 599).replica).toBeLessThan(0.5);
       expect(o(replicaFirst)).toEqual(o(indexFirst));
     });
+
+    it("replica, then upgrades: the replica is upgraded with the database, so neither becomes the bottleneck", () => {
+      // Recorded at tick 400: db 0.20, replica 0.15; at tick 550: db 0.27,
+      // replica 0.21; no errors; 1,548 USD a month. If the upgrades left the
+      // replica at 2 cores, it would be at 1.23 and 1.66, with 8% and 18% errors.
+      const upgraded = runSchedule(growingPains, [
+        [PROACTIVE_TICK, ["addReadReplica"]],
+        [100, ["upgradeDatabase"]],
+        [200, ["upgradeDatabase"]],
+        [300, ["upgradeDatabase"]],
+      ]);
+      for (const tick of [400, 550]) {
+        const m = at(upgraded, tick);
+        expect(db(m).utilisation).toBeLessThan(1);
+        expect(m.nodes["replica"]?.utilisation).toBeLessThan(1);
+        expect(m.errorRate).toBeLessThan(0.01);
+      }
+      expect(o(upgraded).finalCostUsd).toBeGreaterThan(o(proactive("addReadReplica")).finalCostUsd);
+    });
   });
 
   describe("choices made after errors start (tick 150)", () => {
@@ -474,6 +497,11 @@ describe("Cold cache", () => {
     expect(late.failedRequestSeconds).toBeGreaterThan(o(run(coldCache, ["upgradeDatabase"], 30)).failedRequestSeconds);
   });
 
+  it("upgrading the db during the outage brings it below 100% for the rest of it", () => {
+    const upgraded = run(coldCache, ["upgradeDatabase"], OUTAGE_START + 1);
+    expect(outage(upgraded).filter((m) => m.tick > OUTAGE_START).every((m) => db(m).utilisation < 1)).toBe(true);
+  });
+
   it("a read replica added before the outage, or at its start, takes half the reads off the db: no failures, at a higher cost", () => {
     // Behind the cache, the replica shares the cache's read misses; while the
     // cache is down (bypassed) it shares every read. Recorded during the
@@ -491,6 +519,14 @@ describe("Cold cache", () => {
       expect(o(none()).failedRequestSeconds).toBeGreaterThan(1000);
       expect(o(replicated).finalCostUsd).toBeGreaterThan(o(none()).finalCostUsd);
     }
+  });
+
+  it("a read replica added later in the outage still leaves some requests failing, but fewer than doing nothing", () => {
+    // Recorded: 2,524 failed requests with a replica added at tick 70, 8,696 at tick 90.
+    const failed = (atTick: number) => o(run(coldCache, ["addReadReplica"], atTick)).failedRequestSeconds;
+    expect(failed(70)).toBeGreaterThan(1000);
+    expect(failed(90)).toBeGreaterThan(failed(70));
+    expect(failed(90)).toBeLessThan(o(none()).failedRequestSeconds);
   });
 
   it("with a replica the db stays just above 100% in the outage: every order still goes to it", () => {

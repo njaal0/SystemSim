@@ -84,6 +84,16 @@ export function effectiveHitRate(hitRate: number, warmth: number, writeShare: nu
   return clampUnit(hitRate) * clampUnit(warmth) * (1 - clampUnit(writeShare));
 }
 
+/**
+ * A cache node's warmth, 0 (empty) to 1 (full), read from its stored state,
+ * which the core keeps as `unknown`. A missing or invalid warmth counts as 0;
+ * one outside [0, 1] is clamped.
+ */
+export function cacheWarmth(state: unknown): number {
+  if (typeof state !== "object" || state === null || !("warmth" in state)) return 0;
+  return typeof state.warmth === "number" ? clampUnit(state.warmth) : 0;
+}
+
 export const cache: ComponentType<CacheConfig, CacheState> = {
   type: "cache",
   label: "Cache",

@@ -47,4 +47,8 @@ The engine is a **fluid (flow) model** that advances in fixed time steps called 
   - Timed-out work is free: a server never spends time on a request whose caller has given up. So retries add load and delay recovery but never reduce goodput, and a retry storm (metastable failure) cannot happen in the first version. Modelling wasted work is planned before the retry-storm scenario.
   - Retries go straight to the failing node and react only to failures at that node, so layered retry multiplication across several hops is not modelled (item 8).
   - Choices take effect on the tick they are made: no provisioning delay, index build time or database failover. A new cache still starts cold. A delayed or disruptive upgrade is a planned follow-up.
+  - A read replica does no work to apply the primary's writes, and its numbers have no replication lag (the lag is a written note on the choice).
+  - Cache invalidation scales with the share of writes, not their rate. So turning away reads (load shedding) lowers the hit rate of the reads that remain: in Cold cache after recovery, from 0.81 to about 0.70 per read, and the diagram's answered share from 0.73 to 0.55. In reality the remaining reads would not miss more often.
+  - Visitors turned away by load shedding never come back later.
+  - A node splits each request class equally over the edges that carry it, whatever the capacity behind them (a replica gets as many reads as the database, however big each is).
 - Individual-request simulation stays under "wait until there is a real need".

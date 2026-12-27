@@ -424,7 +424,7 @@ describe("App", () => {
         ["Add an app server", /^Run one more instance of the application/],
         ["Add a database index", /^Index the columns the shop searches by/],
         ["Add a cache", /^Keep popular reads in memory/],
-        ["Upgrade the database server", /^Move the database to a bigger server/],
+        ["Upgrade the database server", /^Move the database, and any read replica, to bigger servers/],
         ["Add a read replica", /^Add a copy of the database that answers product reads/],
       ];
       expect(panel.getAllByRole("button")).toHaveLength(5);
@@ -841,6 +841,25 @@ describe("App", () => {
         tick = until;
         expect(screen.getByText(ticksRun(until, 300))).toBeDefined();
         expect(isOverloadedNode("db")).toBe(true);
+      }
+    });
+
+    it("upgrading the database at tick 61 takes it out of overload for the rest of the outage", () => {
+      render(<App />);
+      click("Step one tick", 61);
+      expect(isOverloadedNode("db")).toBe(true);
+
+      choose("Upgrade the database server");
+      click("Step one tick");
+
+      expect(choiceList("Choices made")).toEqual(["Tick 61: Upgrade the database server"]);
+      expect(capacityLine("db")).toBe("4 cores");
+      let tick = 62;
+      for (const until of [70, 90, 119]) {
+        click("Step one tick", until - tick);
+        tick = until;
+        expect(screen.getByText(ticksRun(until, 300))).toBeDefined();
+        expect(isOverloadedNode("db")).toBe(false);
       }
     });
 

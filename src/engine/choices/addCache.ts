@@ -38,6 +38,7 @@ import { appServer } from "../components/appServer.ts";
 import { cache } from "../components/cache.ts";
 import { database } from "../components/database.ts";
 import { readReplica } from "../components/readReplica.ts";
+import { carries } from "../scenario/edgeClasses.ts";
 import type { Operation } from "../scenario/operation.ts";
 import type { NodeState, SimState } from "../simulation/state.ts";
 import { firstNodeOfType, unusedNodeId } from "./targets.ts";
@@ -56,9 +57,7 @@ function targets(state: SimState) {
 function readsOnlyEdgeToReplica(state: SimState, app: NodeState) {
   const replica = firstNodeOfType(state, readReplica.type);
   if (replica === undefined) return undefined;
-  return state.edges.find(
-    (e) => e.from === app.id && e.to === replica.id && e.classes?.length === 1 && e.classes[0] === "read",
-  );
+  return state.edges.find((e) => e.from === app.id && e.to === replica.id && carries(e, "read") && !carries(e, "write"));
 }
 
 export const addCache: Choice = {

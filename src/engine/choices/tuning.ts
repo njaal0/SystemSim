@@ -19,9 +19,10 @@ export const CHOICE_TUNING = {
   indexStorageFactor: 1.3,
   /**
    * shedBrowsing turns away this share of reads at the load balancer. A whole
-   * number of tenths, as the description says "6 in 10". Measured in Cold
-   * cache: the smallest of 0.5, 0.6 and 0.7 that keeps the database below
-   * 100% through the cache outage (see shedBrowsing.ts).
+   * number of tenths, as the description says "6 in 10". The smallest of the
+   * measured shares (0.5, 0.6 and 0.7) that keeps Cold cache's database below
+   * 100% through the cache outage, as an operator would size shedding to the
+   * overload (see shedBrowsing.ts).
    */
   shedReadShare: 0.6,
 } as const;

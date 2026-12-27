@@ -19,8 +19,8 @@
 // A replica copies whatever the database looks like when the choice is made,
 // e.g. an index added before. An index added later reaches the replica too
 // (addDatabaseIndex.ts), as a real index built on the primary is replicated.
-// An upgrade made later acts on the database only (upgradeDatabase.ts): a
-// replica's server size is chosen separately.
+// An upgrade made later reaches the replica too (upgradeDatabase.ts), so it
+// stays as big as the database.
 
 import { database, DatabaseConfigSchema } from "../components/database.ts";
 import { readReplica } from "../components/readReplica.ts";
@@ -62,7 +62,7 @@ export const addReadReplica: Choice = {
   },
   notes: [
     "The copy runs slightly behind the database, so a product page can show a slightly old stock count or price for a moment.",
-    "It is as big as the database is now, and costs as much.",
+    "It is as big as the database, and costs as much.",
     "Every order still goes to the one database, so it does not help with writes.",
   ],
 };
