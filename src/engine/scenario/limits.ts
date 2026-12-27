@@ -111,6 +111,10 @@ export interface RouteEdge {
  * So the result bounds the routes paths.ts handles in one tick, per class,
  * and it lists at most twice that many paths (reads and writes).
  *
+ * Edge `classes` are ignored: every edge counts, whatever it carries. paths.ts
+ * follows each class only over the edges that carry it, so with `classes` it
+ * may build fewer routes than this; without them, exactly this many.
+ *
  * So this is NOT the number of end-to-end routes: a chain of 10 nodes
  * counts 10 (one partial route to each node), not 1.
  *

@@ -20,14 +20,21 @@
 // - Of a route's part of the served traffic, the share
 //   (served − forwarded) / served completes at this node: that is the
 //   route's weight as a path ending here. The rest continues, split EQUALLY
-//   over the node's outgoing edges (as in step.ts), extending the route by
-//   one node. A node with no outgoing edges completes what it forwards too,
-//   again as in step.ts.
+//   over the node's outgoing edges that carry class c (as in step.ts),
+//   extending the route by one node. A node with no outgoing edges completes
+//   what it forwards too, again as in step.ts.
 //
 // So route r at node X with class c gets
 //
 //   weight(r, c)              = share(r, c) × (served.c − forwarded.c)
-//   flow(r + Y, c) on X → Y  += share(r, c) × forwarded.c / outDegree
+//   flow(r + Y, c) on X → Y  += share(r, c) × forwarded.c / (edges out of X that carry c)
+//
+// Classes. Each class is traced over only the edges that carry it
+// (scenario/edgeClasses.ts). A route remembers which classes it may carry:
+// all of them at the start, narrowed by every edge it crosses. So a route
+// over a reads-only edge to a replica is a read route only; it never gets a
+// write share and never lists a write path. In a graph without `classes`
+// every route carries every class, as before.
 //
 // Because the shares at each node sum to 1, the weights of all paths sum to
 // the sum over nodes of served − forwarded: exactly TickMetrics.completedRps.
@@ -59,10 +66,12 @@
 //   the node's completions are split between them by their shares.
 // - A node that serves something although no flow of that class arrived
 //   this tick (it is draining a queue built up earlier): the served traffic
-//   is split equally over ALL the routes that reach it, including routes
-//   that bring no flow of that class. A node no route reaches
+//   is split equally over ALL the routes that reach it and carry that class,
+//   including routes that bring no flow of it. A node no route reaches
 //   at all (cut off by a removed edge) gets a route of its own, starting at
-//   that node, so every completion is still counted on some path.
+//   that node, so every completion is still counted on some path. So does a
+//   node that serves a class no route to it carries (only possible for
+//   requests queued before an edge was changed).
 // - A down cache is bypassed with latency 0 (components/types.ts), so the
 //   paths through it simply add 0 ms for it.
 //
@@ -72,16 +81,18 @@
 // Size. Every route is listed, so chained diamonds give 2^k routes from a
 // graph of 2k nodes, and each crossing of an edge with R retries makes up to
 // R more variants of a route (one per attempt). The graph is therefore capped
-// (scenario/limits.ts): countRoutes counts exactly the routes and variants
-// this file can make (every partial route from the entry to any node, and
-// every retried variant of it; a test in simulation/limits.test.ts checks the
-// two agree), and the scenario schema, addNode/insertNode and `step` (before
-// and after the changes) keep that count at most MAX_ROUTES (64). So one tick
+// (scenario/limits.ts): countRoutes counts the routes and variants this file
+// can make (every partial route from the entry to any node, and every
+// retried variant of it; a test in simulation/limits.test.ts checks the two
+// agree). It ignores edge `classes`, so with them it is an upper bound. The
+// scenario schema, addNode/addEdge/insertNode and `step` (before and after
+// the changes) keep that count at most MAX_ROUTES (64). So one tick
 // handles at most 64 routes per class and lists at most 2 × 64 = 128 paths,
 // each at most MAX_NODES (32) nodes of at most MAX_ID_LENGTH (64)
 // characters. Nothing here recurses; the loops are bounded by those numbers.
 
 import type { ClassLatency, RequestClass, Rates } from "../components/types.ts";
+import { carries, REQUEST_CLASSES, type ClassEdge } from "../scenario/edgeClasses.ts";
 
 /** What the path calculation needs from one node in one tick. */
 export interface PathNodeInput {
@@ -105,8 +116,8 @@ export interface PathInput {
   /** Every node id, in topological order (graph.ts). */
   readonly order: readonly string[];
   readonly nodes: ReadonlyMap<string, PathNodeInput>;
-  /** Node id → the ids its outgoing edges lead to, in edge-list order. */
-  readonly outEdges: ReadonlyMap<string, readonly string[]>;
+  /** Node id → its outgoing edges (where they lead, and the classes they carry), in edge-list order. */
+  readonly outEdges: ReadonlyMap<string, readonly ClassEdge[]>;
   readonly retries: readonly RetryArrival[];
   /** Length of a tick in seconds: the wait before each retry. */
   readonly tickSeconds: number;
@@ -130,13 +141,28 @@ export interface FlowPath {
   readonly p99Ms: number;
 }
 
-const CLASSES: readonly RequestClass[] = ["read", "write"];
+/** Which classes a route may carry: those carried by every edge it crosses. */
+type RouteClasses = Readonly<Record<RequestClass, boolean>>;
 
-/** A route arriving at a node, the attempt its flow is on, and the flow it brings per class. */
+const ALL_CLASSES: RouteClasses = { read: true, write: true };
+
+/** A route arriving at a node, the attempt its flow is on, the classes it carries and the flow it brings per class. */
 interface Route {
   readonly nodes: readonly string[];
   readonly attempt: number;
+  readonly classes: RouteClasses;
   flow: { read: number; write: number };
+}
+
+/** The classes a route carries after crossing `edge`. */
+function narrow(classes: RouteClasses, edge: ClassEdge | undefined): RouteClasses {
+  if (edge === undefined) return classes;
+  return { read: classes.read && carries(edge, "read"), write: classes.write && carries(edge, "write") };
+}
+
+/** A route that starts at `id`, carries every class and has brought no flow yet. */
+function startAt(id: string): Route {
+  return { nodes: [id], attempt: 0, classes: ALL_CLASSES, flow: { read: 0, write: 0 } };
 }
 
 /** Routes are told apart by their nodes AND their attempt. */
@@ -165,16 +191,25 @@ export function tracePaths(input: PathInput): FlowPath[] {
   // Routes arriving at each node, keyed by routeKey. Filled as upstream
   // nodes run. A Map keeps insertion order, which is deterministic.
   const incoming = new Map<string, Map<string, Route>>();
-  const addFlow = (to: string, route: readonly string[], attempt: number, c: RequestClass, rate: number): void => {
+  // Extends `from` over `edge` and adds `rate` of class c to the new route.
+  const addFlow = (
+    from: Route,
+    edge: ClassEdge | undefined,
+    to: string,
+    attempt: number,
+    c: RequestClass,
+    rate: number,
+  ): void => {
     let routes = incoming.get(to);
     if (routes === undefined) {
       routes = new Map();
       incoming.set(to, routes);
     }
-    const key = routeKey(route, attempt);
+    const nodesOnRoute = [...from.nodes, to];
+    const key = routeKey(nodesOnRoute, attempt);
     let existing = routes.get(key);
     if (existing === undefined) {
-      existing = { nodes: route, attempt, flow: { read: 0, write: 0 } };
+      existing = { nodes: nodesOnRoute, attempt, classes: narrow(from.classes, edge), flow: { read: 0, write: 0 } };
       routes.set(key, existing);
     }
     existing.flow[c] += rate;
@@ -182,7 +217,7 @@ export function tracePaths(input: PathInput): FlowPath[] {
 
   // The entry is reached by one route: the entry itself, on the first
   // attempt. Its flow stays 0: a lone route has share 1 whatever its flow.
-  const entryRoute: Route = { nodes: [entry], attempt: 0, flow: { read: 0, write: 0 } };
+  const entryRoute = startAt(entry);
   incoming.set(entry, new Map([[routeKey(entryRoute.nodes, 0), entryRoute]]));
 
   // Retries by sending node, so they can be added when that node runs.
@@ -196,13 +231,26 @@ export function tracePaths(input: PathInput): FlowPath[] {
   for (const id of order) {
     const node = nodes.get(id);
     if (node === undefined) continue;
-    const targets = outEdges.get(id) ?? [];
-    const routes = [...(incoming.get(id)?.values() ?? [])];
+    const edges = outEdges.get(id) ?? [];
+    const allRoutes = [...(incoming.get(id)?.values() ?? [])];
     // Cut off from every route: requests here can only be ones queued
     // earlier. Give them a route of their own (see the edge cases above).
-    if (routes.length === 0) routes.push({ nodes: [id], attempt: 0, flow: { read: 0, write: 0 } });
+    if (allRoutes.length === 0) allRoutes.push(startAt(id));
 
-    for (const c of CLASSES) {
+    for (const c of REQUEST_CLASSES) {
+      // Class c goes on only over the edges that carry it, and arrived only
+      // over the routes that carry it.
+      const targets = edges.filter((edge) => carries(edge, c));
+      let routes = allRoutes.filter((route) => route.classes[c]);
+      if (routes.length === 0) {
+        // No route here carries c. Usually nothing of c is here either (a
+        // replica behind a reads-only edge serves no writes): no path. If
+        // the node serves c anyway (requests queued before an edge was
+        // changed), they get a route of their own, as a cut-off node does.
+        if (!(node.served[c] > 0)) continue;
+        routes = [startAt(id)];
+      }
+
       // A path's latency for class c: the sum of its nodes' own latencies
       // for c, plus one tick for every retry.
       const latencyOf = (route: Route): { p50Ms: number; p99Ms: number } => ({
@@ -230,11 +278,14 @@ export function tracePaths(input: PathInput): FlowPath[] {
             p99Ms: latency.p99Ms,
           });
         }
-        for (const to of targets) addFlow(to, [...route.nodes, to], route.attempt, c, share * perEdge);
+        for (const edge of targets) addFlow(route, edge, edge.to, route.attempt, c, share * perEdge);
         // Retries sent over this node's edges: same route mix, later attempt.
+        // An edge only carries retries of the classes it carries (retries.ts),
+        // so a class it does not carry has rate 0 here.
         for (const retry of retriesFrom.get(id) ?? []) {
           const rate = share * retry.rates[c];
-          if (rate > 0) addFlow(retry.to, [...route.nodes, retry.to], route.attempt + retry.attempt, c, rate);
+          const edge = edges.find((e) => e.to === retry.to);
+          if (rate > 0) addFlow(route, edge, retry.to, route.attempt + retry.attempt, c, rate);
         }
       });
     }

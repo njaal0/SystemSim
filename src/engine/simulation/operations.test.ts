@@ -261,7 +261,7 @@ describe("applyOperation: insertNode", () => {
 describe("applyOperation: checks every operation against OperationSchema first", () => {
   it.each<[string, unknown, string[]]>([
     ["an unknown op", { op: "bogus" }, [
-      "op: Invalid discriminator value. Expected 'setConfig' | 'setHealth' | 'addNode' | 'removeNode' | 'removeEdge' | 'insertNode'",
+      "op: Invalid discriminator value. Expected 'setConfig' | 'setHealth' | 'addNode' | 'removeNode' | 'removeEdge' | 'addEdge' | 'insertNode'",
     ]],
     ["not an object", null, ["Invalid input: expected object, received null"]],
     ["a missing field", { op: "setHealth", node: "db" }, ['health: Invalid option: expected one of "up"|"degraded"|"down"']],

@@ -162,7 +162,7 @@ describe("incidents", () => {
     expect(kinds(metrics.events)).toEqual(["incident", "rejected"]);
     expect(metrics.events[1]!.text).toBe(
       'Incident "Corrupt" could not be applied: operations[0].op: Invalid discriminator value. ' +
-        "Expected 'setConfig' | 'setHealth' | 'addNode' | 'removeNode' | 'removeEdge' | 'insertNode'",
+        "Expected 'setConfig' | 'setHealth' | 'addNode' | 'removeNode' | 'removeEdge' | 'addEdge' | 'insertNode'",
     );
     expect(state.nodes).toEqual(step(shop()).state.nodes);
   });

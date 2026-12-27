@@ -1,11 +1,9 @@
 // Builds the starting state of a simulation from a loaded scenario.
 
 import { getComponentType, parseComponentConfig } from "../components/registry.ts";
-import type { Rates } from "../components/types.ts";
-import { ZERO_RATES } from "../components/rates.ts";
 import { describeError, joinPath, type ScenarioError } from "../scenario/errors.ts";
 import type { Scenario } from "../scenario/schema.ts";
-import { applyOperation } from "./operations.ts";
+import { applyOperation, newEdge } from "./operations.ts";
 import type { EdgeState, NodeState, SimState } from "./state.ts";
 
 export type CreateSimulationResult =
@@ -63,15 +61,7 @@ export function createSimulation(scenario: Scenario): CreateSimulationResult {
       return { ok: false, errors };
     }
 
-    const edges: EdgeState[] = scenario.architecture.edges.map((edge) => {
-      const retries = edge.retries ?? 0;
-      return {
-        from: edge.from,
-        to: edge.to,
-        retries,
-        retriesInFlight: Array.from({ length: retries }, (): Rates => ZERO_RATES),
-      };
-    });
+    const edges: EdgeState[] = scenario.architecture.edges.map(newEdge);
 
     const state: SimState = {
       tick: 0,

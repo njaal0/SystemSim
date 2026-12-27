@@ -5,6 +5,7 @@
 // `step` never changes a state; it returns a new one.
 
 import type { ComponentHealth, Rates } from "../components/types.ts";
+import type { RequestClass } from "../scenario/operation.ts";
 import type { Incident, Load } from "../scenario/schema.ts";
 
 /** One node of the architecture and its component's state. */
@@ -25,6 +26,11 @@ export interface EdgeState {
   readonly to: string;
   /** Extra attempts `from` makes when `to` fails a request (0 to 5). */
   readonly retries: number;
+  /**
+   * The request classes the edge carries, e.g. `["read"]` for a read
+   * replica. Absent means every class (scenario/edgeClasses.ts).
+   */
+  readonly classes?: readonly RequestClass[];
   /**
    * Retries that reach `to` in the next tick, by attempt: index k holds the
    * rate of attempt k + 1 (attempt 0 is the first try). Always `retries`

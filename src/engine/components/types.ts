@@ -12,10 +12,14 @@
 
 import type { z } from "zod";
 
-import type { Health } from "../scenario/operation.ts";
+import type { Health, RequestClass } from "../scenario/operation.ts";
 
-/** The two request classes. Reads and writes can have different service times. */
-export type RequestClass = "read" | "write";
+/**
+ * The two request classes, "read" and "write". Reads and writes can have
+ * different service times. Defined once, by the scenario schema
+ * (scenario/operation.ts), and re-exported here for the components.
+ */
+export type { RequestClass };
 
 /** A rate per request class, in requests per second. */
 export type Rates = Readonly<Record<RequestClass, number>>;

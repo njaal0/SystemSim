@@ -41,6 +41,8 @@ Scenarios are JSON files in `src/scenarios/`. The engine checks them against a z
     "edges": [
       { "from": "lb", "to": "app" },
       { "from": "app", "to": "db", "retries": 2 }   // optional, 0 to 5, default 0: extra attempts when db fails
+      // optional "classes": ["read"] limits an edge to some request classes (non-empty, no repeats);
+      // missing means every class
     ],
     "entry": "lb"                 // where user traffic enters; no edge may point into it
   },
@@ -57,11 +59,12 @@ Scenarios are JSON files in `src/scenarios/`. The engine checks them against a z
 }
 ```
 
+- **Routing by class.** A node splits each request class equally over its outgoing edges that carry that class. An edge without `classes` carries both. So with `app→db` and `app→replica` (`"classes": ["read"]`), half the reads go to each and every write goes to the database. Every node with outgoing edges must have at least one for each class; the schema rejects anything else at load, a change (incident or choice) that would leave such a gap is rejected, and `step` refuses a revived state with one (before the tick's changes, so a change that would close the gap does not rescue it). Putting a node on an edge that carries only some classes (`insertNode` on `app→replica`) is rejected, at load and at run time, because the new node would have no edge for the other class: `cannot put a node on edge app -> replica: it carries only read requests, so the new node would have no edge for write requests`. `classes` is optional, so the format stays at version 1 (`engine/scenario/edgeClasses.ts`).
 - **Load patterns:** `steady`, `dailyPeak`, `spike` and `growth`, each with its own parameters.
 - **Migration:** a table `migrations[n]` upgrades format `n` to `n+1`. When loading, the engine applies migrations in order up to the current version, then validates.
 - **Debrief text** sits next to the scenario JSON, not inside the engine.
 - **Numbers are illustrative.** Capacities and prices are marked as such in the UI.
-- **Limits** (`engine/scenario/limits.ts`). Memory use must stay bounded, so that a small file can never crash the engine: `handle` turns exceptions into error events, but nothing can catch running out of memory or a stack overflow in a worker. The caps are: at most 32 nodes and 256 edges (in the architecture and after any incident or choice), 100 incidents, 32 operations per incident, 32 available choices, 16 edges per `addNode`, 64 routes, and ids of at most 64 characters (node ids and types, edge ends, the entry, the node references in operations, and choice ids; each tick's metrics repeat node ids once per path and per node). Numbers that drive the work per tick are capped too: at most 1,024 `servers` or `cores` (Erlang C loops once per server; `mmcQueue` also skips the loop above 100,000 servers, where the wait probability is below 1e-10), and at most 1e8 users and 1,000 requests per user per second, so the offered rate stays finite. A run has at most 3,600 ticks (`timeline.durationTicks`, one simulated hour; the shipped scenarios use 300 and 600), because the UI keeps every tick's metrics for its graphs (ADR 0005); incident ticks and spikes must lie within the timeline, so they are bounded by it too. Array caps are checked before the elements, so a huge or sparse array gives one error. The route cap is needed because the engine traces every route from the entry each tick (end-to-end latency, ADR 0004), and chained diamonds give 2^k routes from 2k nodes: 15 of them fit in 31 nodes and would give 65,535. The count is not of end-to-end routes: each partial route from the entry (to any node, so a 10-node chain counts 10) and each retried variant counts once (a route over edges with R₁, R₂, … retries counts 1 + ΣRᵢ times; negative retries count as 0). That is exactly what the path tracing builds (a test checks they agree), so one tick lists at most 2 × 64 paths. Every node counts at least one route, so the route cap must stay at or above the node cap. The schema rejects a scenario over a cap at load, including the graph after each incident; at run time an `addNode` or `insertNode` that would break one is rejected; and `step` refuses a revived state that breaks one (including too many incidents or operations, an over-long id, a negative or malformed `retries`, or `retriesInFlight` that is not exactly `retries` long) with a "corrupt simulation state" error, checking both before the tick's changes and after them, on the graph it is about to trace.
+- **Limits** (`engine/scenario/limits.ts`). Memory use must stay bounded, so that a small file can never crash the engine: `handle` turns exceptions into error events, but nothing can catch running out of memory or a stack overflow in a worker. The caps are: at most 32 nodes and 256 edges (in the architecture and after any incident or choice), 100 incidents, 32 operations per incident, 32 available choices, 16 edges per `addNode`, 64 routes, and ids of at most 64 characters (node ids and types, edge ends, the entry, the node references in operations, and choice ids; each tick's metrics repeat node ids once per path and per node). Numbers that drive the work per tick are capped too: at most 1,024 `servers` or `cores` (Erlang C loops once per server; `mmcQueue` also skips the loop above 100,000 servers, where the wait probability is below 1e-10), and at most 1e8 users and 1,000 requests per user per second, so the offered rate stays finite. A run has at most 3,600 ticks (`timeline.durationTicks`, one simulated hour; the shipped scenarios use 300 and 600), because the UI keeps every tick's metrics for its graphs (ADR 0005); incident ticks and spikes must lie within the timeline, so they are bounded by it too. Array caps are checked before the elements, so a huge or sparse array gives one error. The route cap is needed because the engine traces every route from the entry each tick (end-to-end latency, ADR 0004), and chained diamonds give 2^k routes from 2k nodes: 15 of them fit in 31 nodes and would give 65,535. The count is not of end-to-end routes: each partial route from the entry (to any node, so a 10-node chain counts 10) and each retried variant counts once (a route over edges with R₁, R₂, … retries counts 1 + ΣRᵢ times; negative retries count as 0). That is exactly what the path tracing builds (a test checks they agree; edge `classes` are ignored, so with them it is an upper bound), so one tick lists at most 2 × 64 paths. Every node counts at least one route, so the route cap must stay at or above the node cap. The schema rejects a scenario over a cap at load, including the graph after each incident; at run time an `addNode`, `addEdge` or `insertNode` that would break one is rejected; and `step` refuses a revived state that breaks one (including too many incidents or operations, an over-long id, a negative or malformed `retries`, `retriesInFlight` that is not exactly `retries` long, or malformed `classes`) with a "corrupt simulation state" error, checking both before the tick's changes and after them, on the graph it is about to trace.
 
 ## 2. Component interface
 
@@ -84,7 +87,7 @@ interface ComponentType<Config, State> {
     state: State;
     served: Rates;
     failed: Rates;
-    forwarded: Rates;                               // part of served sent on; the core splits it equally over the node's edges
+    forwarded: Rates;                               // part of served sent on; the core splits each class equally over the node's edges that carry it
     latency: Record<RequestClass, { p50Ms: number; p99Ms: number }>;  // own latency per class: shared queue wait + that class's service time, ≤ timeout
     utilisation: number;                            // not capped
     backlog: number;                                // requests queued at the end of the tick
@@ -111,9 +114,13 @@ type Operation =
   | { op: 'addNode';   node: NodeSpec; edges: EdgeSpec[] }   // each edge must touch the new node
   | { op: 'removeNode'; node: string }                       // and every edge touching it
   | { op: 'removeEdge'; from: string; to: string }           // e.g. cut app off from db
+  | { op: 'addEdge';   from: string; to: string; retries?: number; classes?: RequestClass[] }
+      // between two existing nodes, e.g. a reads-only edge to a replica
   | { op: 'insertNode'; node: NodeSpec; from: string; to: string };
       // replaces from→to by from→node (no retries) and node→to (keeps the
-      // old edge's retries and its retries in flight), e.g. a cache on app→db
+      // old edge's retries and its retries in flight), e.g. a cache on app→db;
+      // rejected on an edge with `classes` that leave out a class, since the
+      // new node would have no edge for that class
 
 // The core's view of a choice (simulation/changes.ts); it is injected, see section 4.
 interface ChoiceRecipe {
@@ -134,7 +141,8 @@ interface Choice extends ChoiceRecipe {  // engine/choices/types.ts
 - **Incidents are validated without choices.** At load the user's choices are unknown, so incidents are checked against the scenario as written. An incident that conflicts with an earlier choice (e.g. `removeEdge app→db` after the user inserted a cache on that edge) is rejected at run time with a `rejected` event; it never throws.
 - **Choices** are recipes that turn into operations, registered in `engine/choices/registry.ts`. The engine only applies operations. A choice acts on the first node of the component type it needs, in declaration order. `addCache` is a single `insertNode`.
 - **Every operation is validated** against the operation schema when it is applied, whether it comes from a scenario, a saved state or a choice. A malformed one (an unknown `op`, edge retries above 5, ...) is rejected, never thrown.
-- **No duplicate edges.** The same `from→to` may appear at most once, in the architecture and after any `addNode` or `insertNode`, so `removeEdge` removes at most one edge.
+- **No duplicate edges.** The same `from→to` may appear at most once, in the architecture and after any `addNode`, `addEdge` or `insertNode`, so `removeEdge` removes at most one edge. `addEdge` also rejects unknown nodes, an edge into the entry node and cycles.
+- **Every class routed, per change.** After all of a change's operations are applied, every node with outgoing edges must still have one for each class. This is checked once per incident or choice, not per operation, so a change may remove an edge and then add its replacement.
 - **All or nothing.** The operations of one incident or one choice are applied together; if any is rejected, none is, and a `rejected` event says why.
 - **Lost retries.** Retries in flight on a removed edge (`removeEdge`, or `removeNode` taking its edges) count as user-facing failures in that tick. If a choice causes this, a `note` event says how many. `insertNode` loses none: they move to the `node→to` edge and still reach `to`.
 - **Caveat: a removed node's backlog is lost.** The core cannot read inside a component's state, so the requests queued in a node removed by `removeNode` are not counted anywhere, and conservation falls short by that node's last reported backlog. No choice removes a node; only an incident can.
@@ -188,7 +196,7 @@ interface TickMetrics {                             // src/engine/simulation/met
   edges: Array<{                                    // in the state's edge order for this tick (≤ MAX_EDGES, 256)
     from: string;
     to: string;
-    firstAttemptRps: number;                        // what `from` forwarded along the edge (its equal share)
+    firstAttemptRps: number;                        // what `from` forwarded along the edge (its equal share of each class it carries)
     retryRps: number;                               // retries that reached `to` over this edge this tick
   }>;
   // For every node: arrivalsRps = Σ over incoming edges of (firstAttemptRps + retryRps),

@@ -33,6 +33,22 @@ export const NodeSpecSchema = z.strictObject({
 /** The most retries an edge may have. */
 export const MAX_EDGE_RETRIES = 5;
 
+/**
+ * The two request classes the engine knows. A scenario's `app` block names
+ * them. The `RequestClass` type below is the engine's only definition of
+ * them; components/types.ts re-exports it.
+ */
+export const RequestClassSchema = z.enum(["read", "write"]);
+
+/**
+ * The request classes an edge carries: at least one, none twice. Lets an
+ * edge take reads only, e.g. to a read replica.
+ */
+export const EdgeClassesSchema = z
+  .array(RequestClassSchema)
+  .min(1, "must name at least one request class")
+  .refine((classes) => new Set(classes).size === classes.length, "must not name a request class twice");
+
 /** A directed connection: traffic flows from `from` to `to`. */
 export const EdgeSpecSchema = z.strictObject({
   from: IdSchema,
@@ -43,6 +59,13 @@ export const EdgeSpecSchema = z.strictObject({
    * item 8); see engine/simulation/retries.ts.
    */
   retries: z.number().int().min(0).max(MAX_EDGE_RETRIES).optional(),
+  /**
+   * The request classes this edge carries. A missing value means every
+   * class. A node splits each class equally over the outgoing edges that
+   * carry it (engine/simulation/step.ts), and every node with outgoing edges
+   * must have at least one for each class (edgeClasses.ts).
+   */
+  classes: EdgeClassesSchema.optional(),
 });
 
 export const HealthSchema = z.enum(["up", "degraded", "down"]);
@@ -93,10 +116,25 @@ const RemoveEdgeSchema = z.strictObject({
 });
 
 /**
+ * Add one edge between two existing nodes, e.g. a reads-only edge from the
+ * app to a read replica. The same rules as the scenario file hold: no
+ * duplicate, no cycle, nothing into the entry node, every class still routed.
+ */
+const AddEdgeSchema = z.strictObject({
+  op: z.literal("addEdge"),
+  from: IdSchema,
+  to: IdSchema,
+  retries: EdgeSpecSchema.shape.retries,
+  classes: EdgeSpecSchema.shape.classes,
+});
+
+/**
  * Put a new node on the existing edge `from -> to`, e.g. a cache between app
  * and db. The edge is replaced by `from -> node` (no retries) and
  * `node -> to`, which keeps the old edge's retries and the retries in flight
  * on it: they were aimed at `to`, and still reach it, so nothing is lost.
+ * An edge that carries only some request classes is rejected, since the new
+ * node would have no edge for the other classes (edgeClasses.ts).
  */
 const InsertNodeSchema = z.strictObject({
   op: z.literal("insertNode"),
@@ -111,10 +149,12 @@ export const OperationSchema = z.discriminatedUnion("op", [
   AddNodeSchema,
   RemoveNodeSchema,
   RemoveEdgeSchema,
+  AddEdgeSchema,
   InsertNodeSchema,
 ]);
 
 export type NodeSpec = z.infer<typeof NodeSpecSchema>;
 export type EdgeSpec = z.infer<typeof EdgeSpecSchema>;
+export type RequestClass = z.infer<typeof RequestClassSchema>;
 export type Health = z.infer<typeof HealthSchema>;
 export type Operation = z.infer<typeof OperationSchema>;

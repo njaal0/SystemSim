@@ -15,7 +15,9 @@
 //    - receives the sum of what its upstream nodes forwarded to it, plus its
 //      retries (and, at the entry, the user traffic);
 //    - advances its component by one tick, through the registry;
-//    - splits what it forwarded EQUALLY over its outgoing edges;
+//    - splits what it forwarded over its outgoing edges: each class EQUALLY
+//      over the edges that carry it (an edge without `classes` carries
+//      every class; scenario/edgeClasses.ts);
 //    - schedules retries, for the next tick, of whatever it failed that
 //      arrived over edges with retries.
 //
@@ -30,13 +32,17 @@
 //
 // Simplifications:
 //
-// - Equal split. A node with several outgoing edges sends each the same
-//   share of its forwarded traffic. Real systems route by request type
-//   (reads to a replica, say); that is left for later.
+// - Equal split per class. A node sends each edge that carries a class the
+//   same share of that class. So a reads-only edge to a replica, next to an
+//   edge to the database, sends half the reads to each and every write to
+//   the database. Real load balancing can weigh by capacity or by load;
+//   this does not.
 // - A node with no outgoing edges that still forwards something (a pass-
 //   through node placed at the end of the graph) has nowhere to send it.
 //   That traffic is counted as completed at the node. None of the shipped
-//   leaf components forwards anything, and a test checks this.
+//   leaf components forwards anything, and a test checks this. A node with
+//   outgoing edges always has one for each class: the scenario schema, the
+//   operations and `tickGraph` all reject anything else.
 //
 // Accounting. With t = tickSeconds, each node keeps
 //   arrivals + backlogIn/t = served + failed + backlogOut/t,
@@ -52,8 +58,9 @@
 // reported backlog. A test pins this gap (changes.test.ts).
 
 import { getComponentType } from "../components/registry.ts";
+import { carries, classGapMessage, findClassGap, type ClassEdge } from "../scenario/edgeClasses.ts";
 import { positiveOrZero, totalRate, ZERO_RATES } from "../components/rates.ts";
-import type { ClassLatency, Percentiles, Rates } from "../components/types.ts";
+import type { ClassLatency, Percentiles, Rates, RequestClass } from "../components/types.ts";
 import {
   countRoutes,
   MAX_EDGES,
@@ -63,6 +70,7 @@ import {
   MAX_OPERATIONS_PER_INCIDENT,
   MAX_ROUTES,
 } from "../scenario/limits.ts";
+import { EdgeClassesSchema } from "../scenario/operation.ts";
 import { applyChanges, type Action, type ChoiceLookup } from "./changes.ts";
 import { tickGraph } from "./graph.ts";
 import { offeredLoad } from "./load.ts";
@@ -100,9 +108,10 @@ export function step(state: SimState, actions: readonly Action[], choices: Choic
   assertWithinLimits(state);
   const changes = applyChanges(state, actions, choices);
   const changed = changes.state;
-  // addNode and insertNode already keep the graph within the limits; this
-  // makes sure, whatever the revived state held, nothing oversized is traced
-  // (see assertWithinLimits for the one way it can still happen).
+  // addNode, addEdge and insertNode already keep the graph within the
+  // limits; this makes sure, whatever the revived state held, nothing
+  // oversized is traced (see assertWithinLimits for the one way it can still
+  // happen).
   assertWithinLimits(changed);
 
   const offered = scaleRates(
@@ -138,22 +147,29 @@ export function step(state: SimState, actions: readonly Action[], choices: Choic
 /**
  * Backstop for the limits (scenario/limits.ts). A state made by
  * createSimulation and step never breaks them: the scenario schema checks
- * them at load, and addNode and insertNode reject an operation that would
- * break them. So only a hand-edited revived state can get here, and it must
- * give an error, not run the process out of memory tracing millions of paths
- * (paths.ts) or copying huge ids into every tick's metrics.
+ * them at load, and addNode, addEdge and insertNode reject an operation that
+ * would break them. So only a hand-edited revived state can get here, and it
+ * must give an error, not run the process out of memory tracing millions of
+ * paths (paths.ts) or copying huge ids into every tick's metrics.
  *
  * Checks the number of nodes, edges, incidents and operations per incident,
  * the length of node ids and types and of edge ends, each edge's `retries`
  * (a non-negative integer: a negative one could otherwise hide routes from
  * the count) and `retriesInFlight` (an array exactly `retries` long, as
  * state.ts promises: paths.ts makes one attempt per retry in flight, so
- * more of them than `retries` would hide routes from the count), and the
- * route count. The incidents' operations themselves are checked when they
- * are applied (operations.ts).
+ * more of them than `retries` would hide routes from the count), each
+ * edge's `classes` (absent, or a non-empty list of distinct request classes,
+ * as the edge schema allows), that every node with outgoing edges has one
+ * for each class (scenario/edgeClasses.ts), and the route count. The
+ * incidents' operations themselves are checked when they are applied
+ * (operations.ts).
  *
- * Why check again after the changes? addNode and insertNode check the
- * limits on the whole graph they produce, but removeEdge and removeNode do
+ * The class rule is checked here, before the changes, so a revived state
+ * with a gap is refused even if this tick's changes would close it: a
+ * corrupt state is not repaired by a lucky choice.
+ *
+ * Why check again after the changes? addNode, addEdge and insertNode check
+ * the limits on the whole graph they produce, but removeEdge and removeNode do
  * not, since removing never adds a route to an acyclic graph. A revived
  * state may have a cycle, though, and countRoutes leaves out the nodes on a
  * cycle and downstream of it. An incident that removes an edge of the cycle
@@ -188,7 +204,12 @@ function assertWithinLimits(state: SimState): void {
           `but its retries is ${edge.retries} (the two must match)`,
       );
     }
+    if (!EdgeClassesSchema.optional().safeParse(edge.classes).success) {
+      throw corruptState(`edge ${edge.from} -> ${edge.to} has invalid classes`);
+    }
   });
+  const gap = findClassGap(state.edges);
+  if (gap !== undefined) throw corruptState(classGapMessage(gap));
   const routes = countRoutes(
     state.nodes.map((node) => node.id),
     state.edges,
@@ -281,6 +302,24 @@ function monthlyCostUsd(state: SimState): number {
   }, 0);
 }
 
+/**
+ * What one outgoing edge gets of a node's forwarded traffic: for each class
+ * the edge carries, an equal share with the other outgoing edges that carry
+ * it; 0 for a class it does not carry. Every class is carried by at least one
+ * outgoing edge (tickGraph checks), so the shares add up to `forwarded`.
+ *
+ * Written as `forwarded × (1 / n)` so a graph without `classes` gives
+ * exactly the numbers of the old equal split over all edges.
+ */
+function edgeShare(forwarded: Rates, edge: ClassEdge, outgoing: readonly ClassEdge[]): Rates {
+  const shareOf = (c: RequestClass): number => {
+    if (!carries(edge, c)) return 0;
+    const carriers = outgoing.filter((other) => carries(other, c)).length;
+    return forwarded[c] * (1 / carriers);
+  };
+  return { read: shareOf("read"), write: shareOf("write") };
+}
+
 /** Runs every node once, in order, passing traffic along the edges. */
 function runFlow(state: SimState, offered: Rates): FlowResult {
   const { nodes, edges } = state;
@@ -351,14 +390,16 @@ function runFlow(state: SimState, offered: Rates): FlowResult {
     // The node's own completions.
     completedRps += totalRate(result.served) - totalRate(result.forwarded);
 
-    // Route what it forwarded: an equal share to each outgoing edge.
+    // Route what it forwarded: each class in equal shares over the edges
+    // that carry it.
     if (outgoing.length === 0) {
       completedRps += totalRate(result.forwarded); // nowhere to go: completed here
     } else {
-      const perEdge = scaleRates(result.forwarded, 1 / outgoing.length);
+      const edgeList = outgoing.map(({ edge }) => edge);
       for (const { index: e, edge } of outgoing) {
-        firstAttempts[e] = addRates(firstAttempts[e] ?? ZERO_RATES, perEdge);
-        send(edge.to, perEdge);
+        const share = edgeShare(result.forwarded, edge, edgeList);
+        firstAttempts[e] = addRates(firstAttempts[e] ?? ZERO_RATES, share);
+        send(edge.to, share);
       }
     }
 
@@ -390,7 +431,7 @@ function runFlow(state: SimState, offered: Rates): FlowResult {
     entry: state.entry,
     order: graph.order,
     nodes: pathNodes,
-    outEdges: new Map(graph.order.map((id) => [id, (graph.outEdges.get(id) ?? []).map(({ edge }) => edge.to)])),
+    outEdges: new Map(graph.order.map((id) => [id, (graph.outEdges.get(id) ?? []).map(({ edge }) => edge)])),
     retries: retryArrivals,
     tickSeconds: state.tickSeconds,
   });

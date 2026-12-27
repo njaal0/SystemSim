@@ -174,6 +174,26 @@ describe("limits at run time: addNode and insertNode", () => {
     ]);
   });
 
+  it("rejects an addEdge that would exceed the route cap", () => {
+    const base = created(ladderScenario(K));
+    // A node no edge reaches yet, so it adds no route until the edge does.
+    const spare = applyOperation(base, { op: "addNode", node: appServer("end"), edges: [] });
+    if (!spare.ok) throw new Error(describeOperationErrors(spare.errors));
+    // aK's 2^(K-1) routes, each in 1 + 5 variants.
+    const operation: Operation = { op: "addEdge", from: `a${K}`, to: "end", retries: 5 };
+    expect(rejected(applyOperation(spare.state, operation))).toEqual([ROUTE_MESSAGE]);
+  });
+
+  it("rejects an addEdge past MAX_EDGES, before looking at the edges themselves", () => {
+    const state: SimState = {
+      ...created(ladderScenario(1)),
+      edges: Array.from({ length: MAX_EDGES }, (): EdgeState => ({ from: "lb", to: "a1", retries: 0, retriesInFlight: [] })),
+    };
+    expect(rejected(applyOperation(state, { op: "addEdge", from: "lb", to: "b1" }))).toEqual([
+      `the graph would have more than ${MAX_EDGES} edges`,
+    ]);
+  });
+
   it("gives a rejected event when a choice's operations would exceed the route cap", () => {
     const state = created(ladderScenario(K));
     const grow: ChoiceRecipe = {
@@ -340,7 +360,7 @@ describe("countRoutes matches the paths traced", () => {
       { from: "lone", to: "f", retries: 0 },
     ].map((edge) => ({ ...edge, retriesInFlight: Array.from({ length: edge.retries }, () => ({ read: 1, write: 1 })) }));
 
-    const outEdges = new Map(ids.map((id) => [id, edges.filter((e) => e.from === id).map((e) => e.to)]));
+    const outEdges = new Map(ids.map((id) => [id, edges.filter((e) => e.from === id)]));
     // Every node serves 10 of each class and completes some: it forwards 5 if it has edges, else nothing.
     const nodes = new Map<string, PathNodeInput>(
       ids.map((id) => {

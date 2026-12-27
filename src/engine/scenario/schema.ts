@@ -22,6 +22,7 @@ import {
   MAX_USERS,
   tooManyRoutes,
 } from "./limits.ts";
+import { classGapMessage, findClassGap, insertOnLimitedEdgeError } from "./edgeClasses.ts";
 import { CURRENT_FORMAT_VERSION } from "./migrate.ts";
 import { EdgeSpecSchema, IdSchema, NodeSpecSchema, OperationSchema, type EdgeSpec, type NodeSpec } from "./operation.ts";
 
@@ -138,25 +139,30 @@ interface GraphIssue {
  * - the entry node exists and no edge points into it;
  * - the edges have no cycles (traffic must flow one way, from the entry
  *   point towards the data stores);
+ * - every node with outgoing edges has at least one for each request class
+ *   (edgeClasses.ts);
  * - the graph has at most MAX_ROUTES routes, as countRoutes counts them
  *   (each partial route from the entry and each retried variant; limits.ts);
  * - load-pattern parameters make sense together and with the timeline;
  * - incidents happen within the timeline (0 <= atTick < durationTicks);
  * - incident operations refer to nodes (and, for removeEdge and insertNode,
  *   an edge) that exist at that point, and keep the rules above (no cycles,
- *   no duplicate edges, entry node kept and never pointed into), and keep
+ *   no duplicate edges, entry node kept and never pointed into, every class
+ *   routed, no node put on an edge that carries only some classes), and keep
  *   the graph within MAX_NODES, MAX_EDGES and MAX_ROUTES (limits.ts).
  */
 function checkGraph(scenario: ScenarioShape): GraphIssue[] {
   const { nodes, edges } = scenario.architecture;
   const known = new Set(nodes.map((node) => node.id));
   const cycleIssues = checkNoCycles(edges, ["architecture", "edges"]);
+  const classIssues = checkClassRoutes(edges, ["architecture", "edges"]);
   return [
     ...checkUniqueNodeIds(nodes),
     ...checkEdgeEndpoints(edges, known),
     ...checkUniqueEdges(edges, ["architecture", "edges"]),
     ...checkEntry(scenario.architecture, known),
     ...cycleIssues,
+    ...classIssues,
     ...(cycleIssues.length === 0
       ? checkRoutes(
           nodes.map((node) => node.id),
@@ -166,7 +172,7 @@ function checkGraph(scenario: ScenarioShape): GraphIssue[] {
         )
       : []),
     ...checkLoad(scenario),
-    ...checkIncidents(scenario, cycleIssues.length > 0),
+    ...checkIncidents(scenario, cycleIssues.length > 0, classIssues.length > 0),
   ];
 }
 
@@ -267,6 +273,12 @@ function checkNoCycles(edges: readonly EdgeSpec[], path: Path): GraphIssue[] {
   return [{ path, message: `the edges form a cycle involving nodes ${leftOver}` }];
 }
 
+/** At most one issue, at `path`, if a node with outgoing edges has none for some request class. */
+function checkClassRoutes(edges: readonly EdgeSpec[], path: Path): GraphIssue[] {
+  const gap = findClassGap(edges);
+  return gap === undefined ? [] : [{ path, message: classGapMessage(gap) }];
+}
+
 /** At most one issue, at `path`, if the graph has more than MAX_ROUTES routes (limits.ts). */
 function checkRoutes(nodeIds: readonly string[], edges: readonly EdgeSpec[], entry: string, path: Path): GraphIssue[] {
   return countRoutes(nodeIds, edges, entry) <= MAX_ROUTES ? [] : [{ path, message: tooManyRoutes() }];
@@ -304,7 +316,8 @@ function checkLoad(scenario: ScenarioShape): GraphIssue[] {
  * operation may refer to a node added by an earlier `addNode` and may not
  * refer to one removed by an earlier `removeNode`; likewise `removeEdge` and
  * `insertNode` need an edge that exists at that point (from the architecture
- * or an earlier `addNode` or `insertNode`, and not already removed).
+ * or an earlier `addNode`, `addEdge` or `insertNode`, and not already
+ * removed).
  *
  * The user's choices are not known here, so incidents are checked against
  * the scenario as written. An incident that conflicts with an earlier choice
@@ -312,14 +325,26 @@ function checkLoad(scenario: ScenarioShape): GraphIssue[] {
  * rejected at run time instead (simulation/changes.ts).
  *
  * `cycleAlreadyReported` is true when the starting architecture already has
- * a cycle; then addNode does not report it again.
+ * a cycle; then addNode does not report it again. Likewise
+ * `classGapAlreadyReported` for a node that does not route some request
+ * class. That rule is checked after each whole incident, not after each
+ * operation, because an incident is applied all or nothing (as at run time,
+ * simulation/operations.ts).
  *
  * Limits (limits.ts): the graph may not grow past MAX_NODES or MAX_EDGES at
  * any operation, nor past MAX_ROUTES after any incident (routes are only
  * counted while the graph has no cycle). The first limit broken ends the
  * replay, so a file full of addNodes costs no more than the limits allow.
+ *
+ * The same per-operation rules are checked at run time by
+ * simulation/operations.ts. A new operation, or a new rule, must be added in
+ * both places.
  */
-function checkIncidents(scenario: ScenarioShape, cycleAlreadyReported: boolean): GraphIssue[] {
+function checkIncidents(
+  scenario: ScenarioShape,
+  cycleAlreadyReported: boolean,
+  classGapAlreadyReported: boolean,
+): GraphIssue[] {
   const issues: GraphIssue[] = [];
   const { durationTicks } = scenario.timeline;
   const { entry } = scenario.architecture;
@@ -338,6 +363,7 @@ function checkIncidents(scenario: ScenarioShape, cycleAlreadyReported: boolean):
   const known = new Set(scenario.architecture.nodes.map((node) => node.id));
   let edges: EdgeSpec[] = [...scenario.architecture.edges];
   let cycleReported = cycleAlreadyReported;
+  let classGapReported = classGapAlreadyReported;
   const inTimeOrder = scenario.incidents
     .map((incident, index) => ({ incident, index }))
     .sort((a, b) => a.incident.atTick - b.incident.atTick);
@@ -429,10 +455,18 @@ function checkIncidents(scenario: ScenarioShape, cycleAlreadyReported: boolean):
           if (known.has(added)) {
             issues.push({ path: [...at, "node", "id"], message: `duplicate node id "${added}"` });
           }
-          known.add(added);
-          edges = edges.flatMap((edge) =>
-            onEdge(edge) ? [{ from, to: added, retries: 0 }, { from: added, to, retries: edge.retries }] : [edge],
-          );
+          const old = edges.find(onEdge);
+          const limited = old === undefined ? undefined : insertOnLimitedEdgeError(old);
+          if (limited !== undefined) {
+            // Rejected, so the node is not added and the edges stay as they
+            // were (and no class gap is reported on top of this).
+            issues.push({ path: at, message: limited });
+          } else {
+            known.add(added);
+            edges = edges.flatMap((edge) =>
+              onEdge(edge) ? [{ from, to: added, retries: 0 }, { from: added, to, retries: edge.retries }] : [edge],
+            );
+          }
           checkSize(at);
           // Cannot happen with a fresh id on an existing edge of an acyclic
           // graph, but checked so the rule holds whatever the input.
@@ -443,7 +477,33 @@ function checkIncidents(scenario: ScenarioShape, cycleAlreadyReported: boolean):
           }
           break;
         }
+
+        case "addEdge": {
+          const { from, to } = operation;
+          unknown(from, "from");
+          unknown(to, "to");
+          if (to === entry) {
+            issues.push({ path: [...at, "to"], message: entryHasIncomingEdge(entry) });
+          }
+          const added: EdgeSpec = { from, to, retries: operation.retries, classes: operation.classes };
+          if (edges.some((edge) => edge.from === from && edge.to === to)) {
+            issues.push({ path: at, message: duplicateEdge(added) });
+          }
+          edges = [...edges, added];
+          checkSize(at);
+          if (!cycleReported) {
+            const cycleIssues = checkNoCycles(edges, at);
+            issues.push(...cycleIssues);
+            cycleReported = cycleIssues.length > 0;
+          }
+          break;
+        }
       }
+    }
+    if (!overLimit && !classGapReported) {
+      const classIssues = checkClassRoutes(edges, ["incidents", index]);
+      issues.push(...classIssues);
+      classGapReported = classIssues.length > 0;
     }
     if (!overLimit && !cycleReported) {
       const routeIssues = checkRoutes([...known], edges, entry, ["incidents", index]);
