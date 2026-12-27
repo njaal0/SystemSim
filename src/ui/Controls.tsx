@@ -7,13 +7,15 @@
 // Play/Pause, Step and Reset can become disabled while they have focus (Reset
 // after it is used, Pause at the end of a run, Step on the last tick). A
 // native `disabled` button drops focus to <body>, so these use
-// aria-disabled instead: they stay focusable, and their handlers do nothing.
+// aria-disabled instead (softDisabled.ts): they stay focusable, and their
+// handlers do nothing.
 //
 // The finished message goes in a role="status" region that is always
 // rendered, so screen readers announce it when it appears. The tick count is
 // not live, because it changes several times a second.
 
 import { SPEEDS, type PlaybackState, type Speed } from "./playback/index.ts";
+import { softDisabled } from "./softDisabled.ts";
 
 export interface ControlsProps {
   readonly state: PlaybackState;
@@ -22,16 +24,6 @@ export interface ControlsProps {
   readonly onStep: () => void;
   readonly onReset: () => void;
   readonly onSpeed: (speed: Speed) => void;
-}
-
-/** Props for a button that stays focusable while disabled. */
-function softDisabled(disabled: boolean, onClick: () => void) {
-  return {
-    "aria-disabled": disabled,
-    onClick: () => {
-      if (!disabled) onClick();
-    },
-  };
 }
 
 export function Controls({ state, onPlay, onPause, onStep, onReset, onSpeed }: ControlsProps) {

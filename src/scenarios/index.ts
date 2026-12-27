@@ -1,10 +1,13 @@
-// The built-in scenarios, for the UI's scenario picker.
+// The built-in scenarios, for the UI's scenario picker and intro panel.
 //
 // Each scenario is plain JSON data. The engine validates it when the UI sends
 // it in a `load` command, so it is exported as `unknown`: nothing here trusts
 // its shape. `id`, `title` and `summary` are copied out so a picker can list
 // the scenarios without loading them. Every number in the files is
 // illustrative.
+//
+// The intros are UI text, so they live here and not in the scenario files:
+// the engine's scenario format stays about the simulation only.
 
 import coldCache from "./cold-cache.json";
 import growingPains from "./growing-pains.json";
@@ -23,12 +26,68 @@ export const ASSUMED_TICKS_PER_SECOND = 3;
  */
 export const LATENCY_TARGET_MS = 500;
 
+/**
+ * What a visitor reads before pressing play, one short paragraph each.
+ * Neutral and educational: it says what to watch, never what to do.
+ */
+export interface ScenarioIntro {
+  /** The app and its architecture at the start. */
+  readonly setting: string;
+  /** What is about to happen to it. */
+  readonly whatHappens: string;
+  /** Where to look in the diagram and the graphs. */
+  readonly watch: string;
+  /** The time scale, and that the numbers are illustrative. */
+  readonly accuracy: string;
+}
+
 export interface ScenarioEntry {
   readonly id: string;
   readonly title: string;
   readonly summary: string;
+  readonly intro: ScenarioIntro;
   /** The scenario file's contents, to send as `{ type: "load", scenario: data }`. */
   readonly data: unknown;
+}
+
+const INTROS: Readonly<Record<string, ScenarioIntro>> = {
+  "cold-cache": {
+    setting:
+      "An online shop with 20,000 active users. Reads are “Browse products” and writes are “Place order”. " +
+      "Requests go through a load balancer to six app servers, then to a cache, then to the database.",
+    whatHappens:
+      "The load is steady and high. The cache answers about 8 in 10 product reads (each order invalidates a cached " +
+      "entry, so not every read can hit), so the database only sees cache misses and orders, and it copes. At about tick 60 (20 seconds at normal speed) the cache fails, and " +
+      "every read goes to the database. Later the cache comes back, but empty, and has to warm up again.",
+    watch:
+      "When the cache fails, watch the database in the diagram and the latency and error graphs. " +
+      "The event log says what happened and when.",
+    accuracy:
+      "One tick is one second of simulated traffic. Capacities and prices are illustrative: " +
+      "they are chosen to show the behaviour, not measured on a real system.",
+  },
+  "growing-pains": {
+    setting:
+      "An online shop at launch, with 1,000 active users. Reads are “Browse products” (9 in 10 requests) and " +
+      "writes are “Place order”. Requests go through a load balancer to four app servers and one database.",
+    whatHappens:
+      "Over the run, traffic grows twentyfold, to 20,000 active users, and the database becomes the bottleneck. " +
+      "There are several ways to respond, each with its own cost and side effects. You can make a choice at any " +
+      "time, and the event log notes what it changes.",
+    watch:
+      "Watch the database’s utilisation in the diagram, and the latency, errors and monthly cost in the graphs. " +
+      "Compare how they move after each choice.",
+    accuracy:
+      "Time is compressed: the 600 ticks stand for about 6 months, and each tick shows one second of traffic at " +
+      "that point in the growth. Capacities and prices are illustrative: they are chosen to show the behaviour, " +
+      "not measured on a real system.",
+  },
+};
+
+function introFor(id: string): ScenarioIntro {
+  const intro = INTROS[id];
+  if (intro === undefined) throw new Error(`no intro for scenario ${id}`);
+  return intro;
 }
 
 /**
@@ -39,6 +98,7 @@ export const scenarios: readonly ScenarioEntry[] = [coldCache, growingPains].map
   id: scenario.id,
   title: scenario.title,
   summary: scenario.summary,
+  intro: introFor(scenario.id),
   data: scenario,
 }));
 

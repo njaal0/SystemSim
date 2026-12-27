@@ -1,0 +1,153 @@
+// The capacity line on each diagram node: the main setting that limits what
+// the node can do, e.g. "4 servers", or for a cache how much it is actually
+// answering, e.g. "answers 73%, warm".
+//
+// The UI may know component types (only the engine core must stay generic),
+// but the engine exports node configs and states as `unknown`. So every
+// field is read defensively: a missing or malformed value shows nothing (or
+// a fallback), and nothing here throws.
+
+import type { NodeMetrics, SimState } from "../../engine";
+import { formatPercent, hasNoCapacity } from "./labels.ts";
+
+/** The parts of a node the capacity line needs. */
+export type CapacityNode = Pick<SimState["nodes"][number], "type" | "config" | "state"> & {
+  /** The node's health from the state; used before the first tick. */
+  readonly health?: SimState["nodes"][number]["health"] | undefined;
+};
+
+/** The parts of a node's tick metrics the capacity line needs. Undefined before the first tick. */
+export type CapacityMetrics = Partial<Pick<NodeMetrics, "servedRps" | "forwardedRps" | "health">> | undefined;
+
+/** The capacity line in two forms: short for the node box, a phrase for screen readers. */
+export interface CapacityText {
+  /** E.g. "answers 73%, warm". At most about 21 characters, so it fits in the box. */
+  readonly label: string;
+  /** E.g. "answers 73% of requests and is warm". */
+  readonly description: string;
+}
+
+/**
+ * A short capacity line for a node, or undefined when there is nothing to
+ * show: a load balancer, an unknown type, or a config that is not as expected.
+ *
+ * - App server: "4 servers" (or "1 server").
+ * - Database: "2 cores" (or "1 core").
+ * - Cache: the share of requests it answered itself last tick and its
+ *   warmth, e.g. "answers 73%, warm" or "answers 31%, 35% warm". See
+ *   `cacheAnsweredShare` for the measure. A down cache answers nothing:
+ *   "answers 0%, cold". Before the first tick, or when nothing reached the
+ *   cache, there is no measure, so it shows the configured best case:
+ *   "max 90% hits, warm".
+ */
+export function capacityLabel(node: CapacityNode, metrics?: CapacityMetrics): string | undefined {
+  return capacityText(node, metrics)?.label;
+}
+
+/** Both forms of the capacity line; see `capacityLabel`. */
+export function capacityText(node: CapacityNode, metrics?: CapacityMetrics): CapacityText | undefined {
+  switch (node.type) {
+    case "appServer": {
+      const servers = countField(node.config, "servers");
+      return servers === undefined ? undefined : same(plural(servers, "server"));
+    }
+    case "database": {
+      const cores = countField(node.config, "cores");
+      return cores === undefined ? undefined : same(plural(cores, "core"));
+    }
+    case "cache":
+      return cacheText(node, metrics);
+    default:
+      return undefined;
+  }
+}
+
+/**
+ * The share of the requests reaching the cache that it answered itself last
+ * tick, from 0 to 1: (served − forwarded) / served. By the engine's
+ * convention (src/engine/components/cache.ts) a cache's own completions are
+ * served − forwarded, its read hits; misses and every write are forwarded.
+ *
+ * This is a share of ALL requests, writes included, not a per-read hit
+ * rate. It is lower than the configured hit rate because the engine's hit
+ * rate is hitRate × warmth × (1 − writeShare), and it is 0 while the cache is
+ * down (everything is bypassed to the database).
+ *
+ * Undefined when there is nothing to measure: no metrics yet, nothing
+ * served, or a malformed number. Odd but finite values (forwarded above
+ * served, or negative) are clamped into [0, 1].
+ */
+export function cacheAnsweredShare(metrics: CapacityMetrics): number | undefined {
+  if (metrics === undefined || metrics === null || typeof metrics !== "object") return undefined;
+  const { servedRps: served, forwardedRps: forwarded } = metrics;
+  if (typeof served !== "number" || !Number.isFinite(served) || served <= 0) return undefined;
+  if (typeof forwarded !== "number" || !Number.isFinite(forwarded)) return undefined;
+  return Math.min(1, Math.max(0, (served - forwarded) / served));
+}
+
+/** 0 → "cold", 1 → "warm", otherwise "35% warm", never rounded to 0% or 100%. */
+export function warmthLabel(warmth: number): string {
+  if (!(warmth > 0)) return "cold";
+  if (warmth >= 1) return "warm";
+  return `${formatShare(warmth)} warm`;
+}
+
+/**
+ * A share from 0 to 1 as a whole percentage, where only exactly 0 shows as
+ * "0%" and only 1 as "100%": 0.001 → "1%", 0.999 → "99%".
+ */
+export function formatShare(share: number): string {
+  if (!(share > 0)) return "0%";
+  if (share >= 1) return "100%";
+  return formatPercent(Math.min(0.99, Math.max(0.01, share)));
+}
+
+function cacheText(node: CapacityNode, metrics: CapacityMetrics): CapacityText | undefined {
+  const hitRate = shareField(node.config, "hitRate");
+  if (hitRate === undefined) return undefined;
+  const warmth = shareField(node.state, "warmth");
+  const withWarmth = (label: string, description: string): CapacityText =>
+    warmth === undefined
+      ? { label, description }
+      : { label: `${label}, ${warmthLabel(warmth)}`, description: `${description} and is ${warmthLabel(warmth)}` };
+
+  // A down cache is bypassed and answers nothing, with or without metrics.
+  const health: unknown = metrics?.health ?? node.health;
+  const answered = isHealth(health) && hasNoCapacity(health) ? 0 : cacheAnsweredShare(metrics);
+  if (answered === undefined) {
+    return withWarmth(`max ${formatPercent(hitRate)} hits`, `has a configured hit rate of ${formatPercent(hitRate)}`);
+  }
+  const shown = formatShare(answered);
+  return withWarmth(`answers ${shown}`, `answers ${shown} of requests`);
+}
+
+function isHealth(value: unknown): value is NonNullable<CapacityNode["health"]> {
+  return typeof value === "object" && value !== null && typeof (value as { status?: unknown }).status === "string";
+}
+
+function same(text: string): CapacityText {
+  return { label: text, description: text };
+}
+
+function plural(count: number, noun: string): string {
+  return `${count.toLocaleString("en-US")} ${noun}${count === 1 ? "" : "s"}`;
+}
+
+/** The field's value if `value` is an object and the field is a number. */
+function numberField(value: unknown, key: string): number | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
+  const field: unknown = (value as Record<string, unknown>)[key];
+  return typeof field === "number" && Number.isFinite(field) ? field : undefined;
+}
+
+/** A whole number of at least 1, like a server or core count. */
+function countField(value: unknown, key: string): number | undefined {
+  const count = numberField(value, key);
+  return count !== undefined && Number.isInteger(count) && count >= 1 ? count : undefined;
+}
+
+/** A share from 0 to 1, like a hit rate or warmth. */
+function shareField(value: unknown, key: string): number | undefined {
+  const share = numberField(value, key);
+  return share !== undefined && share >= 0 && share <= 1 ? share : undefined;
+}

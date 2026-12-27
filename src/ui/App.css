@@ -1,7 +1,13 @@
 /* App shell layout. Neutral and readable on white.
-   Phones (below 768 px): one column, every panel stacked.
-   Desktop: header, picker, controls, then the diagram and the event log side
-   by side, then the graphs at full width.
+   Phones (below 768 px): one column, every panel stacked in the order
+   picker, intro, controls, diagram, choices, events, metrics, so the diagram
+   is right below the controls that drive it. The DOM follows the same order,
+   so reading and tab order match what is shown.
+   Desktop (three equal tracks): the picker beside the scenario intro, the
+   playback controls beside the choices, the diagram beside the event log,
+   then the graphs at full width. The narrow third holds the picker, the
+   controls and the event log; the wide two thirds hold the intro, the
+   choices and the diagram.
    Grid tracks use minmax(0, 1fr) and grid children min-width: 0, so wide
    content (the diagram's SVG, chart canvases) scrolls or shrinks inside its
    own panel instead of widening the page. */
@@ -91,8 +97,10 @@ body {
   grid-template-columns: minmax(0, 1fr);
   grid-template-areas:
     "picker"
+    "intro"
     "controls"
     "diagram"
+    "choices"
     "events"
     "metrics";
   gap: var(--space);
@@ -106,8 +114,16 @@ body {
   grid-area: picker;
 }
 
+.app__intro {
+  grid-area: intro;
+}
+
 .app__controls {
   grid-area: controls;
+}
+
+.app__choices {
+  grid-area: choices;
 }
 
 .app__diagram {
@@ -125,12 +141,12 @@ body {
 
 @media (min-width: 768px) {
   .app__main {
-    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     grid-template-areas:
-      "picker picker"
-      "controls controls"
-      "diagram events"
-      "metrics metrics";
+      "picker intro intro"
+      "controls choices choices"
+      "diagram diagram events"
+      "metrics metrics metrics";
   }
 }
 
@@ -188,12 +204,6 @@ body {
   margin: 0;
   padding: 0;
   list-style: none;
-}
-
-@media (min-width: 768px) {
-  .picker {
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
-  }
 }
 
 .picker__item {
@@ -303,4 +313,78 @@ body {
 .event-log__empty {
   margin: 0;
   color: var(--colour-muted);
+}
+
+/* Scenario intro */
+.intro__text {
+  max-width: 70ch;
+  margin: 0 0 0.5rem;
+  overflow-wrap: break-word;
+}
+
+.intro__accuracy {
+  margin-bottom: 0;
+  font-size: 0.9375rem;
+  color: var(--colour-muted);
+}
+
+/* Choices */
+.choices {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.75rem var(--space);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+@media (min-width: 768px) {
+  .choices {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  }
+}
+
+.choices__item {
+  min-width: 0;
+}
+
+.choices__button {
+  font-weight: 600;
+}
+
+.choices__description,
+.choices__status {
+  margin: 0.25rem 0 0;
+  font-size: 0.9375rem;
+  overflow-wrap: break-word;
+}
+
+.choices__description {
+  color: var(--colour-muted);
+}
+
+.choices__status {
+  font-style: italic;
+}
+
+.choices__subheading {
+  margin: 0.75rem 0 0.25rem;
+  font-size: 1rem;
+}
+
+.choices__list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.choices__hint,
+.choices__empty {
+  margin: 0.25rem 0 0;
+  color: var(--colour-muted);
+}
+
+.choices__empty {
+  margin: 0;
 }

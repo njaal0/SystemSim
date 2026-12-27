@@ -1,14 +1,17 @@
-// The app shell: header, scenario picker, playback controls, the architecture
-// diagram, the event log and the graphs, all fed from one usePlayback state.
-// Cold cache loads on start, because it goes wrong fastest.
+// The app shell: header, scenario picker and intro, playback controls, the
+// architecture diagram, the choices, the event log and the graphs, all fed
+// from one usePlayback state. Cold cache loads on start, because it goes
+// wrong fastest.
 
 import { ArchitectureDiagram } from "./diagram/ArchitectureDiagram.tsx";
 import { MetricsCharts } from "./charts/MetricsCharts.tsx";
+import { ChoicesPanel } from "./ChoicesPanel.tsx";
 import { Controls } from "./Controls.tsx";
 import { EventLog } from "./EventLog.tsx";
 import { usePlayback } from "./playback/index.ts";
+import { ScenarioIntro } from "./ScenarioIntro.tsx";
 import { ScenarioPicker } from "./ScenarioPicker.tsx";
-import { scenarios } from "../scenarios/index.ts";
+import { getScenario, scenarios } from "../scenarios/index.ts";
 import "./App.css";
 
 export const SOURCE_URL = "https://github.com/njaal0/SystemSim";
@@ -18,6 +21,7 @@ export function App() {
   const playback = usePlayback(scenarios[0]?.data);
   const { state } = playback;
   const { scenario, simState, history } = state;
+  const entry = scenario === null ? undefined : getScenario(scenario.id);
 
   const timeLabel =
     scenario?.compressedTime === undefined
@@ -40,10 +44,12 @@ export function App() {
           scenarios={scenarios}
           currentId={scenario?.id ?? null}
           // The picker ignores the scenario already loaded, so this only ever loads another one.
-          onPick={(entry) => {
-            playback.load(entry.data);
+          onPick={(picked) => {
+            playback.load(picked.data);
           }}
         />
+
+        {entry !== undefined && <ScenarioIntro title={entry.title} intro={entry.intro} />}
 
         <Controls
           state={state}
@@ -58,6 +64,8 @@ export function App() {
           <h2 id="diagram-heading">Architecture</h2>
           {simState !== null && <ArchitectureDiagram state={simState} metrics={history.at(-1)} />}
         </section>
+
+        <ChoicesPanel state={state} onChoose={playback.choose} />
 
         <EventLog events={state.events} />
 

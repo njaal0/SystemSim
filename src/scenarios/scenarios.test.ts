@@ -55,6 +55,15 @@ describe("scenario list", () => {
     ]);
   });
 
+  it.each(scenarios)("$id has an intro with every part filled in", ({ intro }) => {
+    for (const part of [intro.setting, intro.whatHappens, intro.watch, intro.accuracy]) {
+      expect(part.trim()).not.toBe("");
+    }
+    expect(intro.setting).toContain("Browse products");
+    expect(intro.setting).toContain("Place order");
+    expect(intro.accuracy).toMatch(/illustrative/);
+  });
+
   it("finds a scenario by id for deep links", () => {
     expect(getScenario("growing-pains")?.data).toBe(scenarios[1]?.data);
     expect(getScenario("no-such-scenario")).toBeUndefined();
@@ -263,8 +272,9 @@ describe("Cold cache", () => {
   // Steady 1,000 rps (20,000 users × 0.05 rps, 90% reads); one tick is one
   // real second. The database is already indexed (reads 2 ms = 8 × 0.25,
   // writes 11.5 ms = 10 × 1.15, 130 GB), so an index is not on offer. The
-  // warm cache answers 90% of reads, so the db (2 cores) sees about 190 rps
-  // and runs at about 75%. Without the cache it gets all 1,000 rps, about
+  // warm cache's hit rate is 0.9, but each write invalidates an entry, so it
+  // answers 0.9 × (1 − 0.1 writes) = 81% of reads. The db (2 cores) sees
+  // about 270 rps (171 read misses + 100 writes) and runs at about 75%. Without the cache it gets all 1,000 rps, about
   // 150% of its capacity before the retry on cache -> db adds more. The cache
   // crashes at tick 60 and is back, empty, at tick 120; it warms up over 90
   // seconds, so the db recovers gradually.
@@ -277,6 +287,16 @@ describe("Cold cache", () => {
   it("says the database is already indexed, which is why no index is offered", () => {
     expect(coldCache.summary).toMatch(/already indexed/);
     expect(coldCache.availableChoices).not.toContain("addDatabaseIndex");
+  });
+
+  it("the warm cache answers about 8 in 10 reads, as the intro says, because writes invalidate entries", () => {
+    // 1,000 rps: 900 reads and 100 writes. Every write and every read miss reaches the db.
+    for (const m of before(none())) {
+      const readHitRate = 1 - (db(m).arrivalsRps - 100) / 900;
+      expect(readHitRate).toBeGreaterThan(0.8);
+      expect(readHitRate).toBeLessThan(0.82);
+    }
+    expect(getScenario("cold-cache")?.intro.whatHappens).toMatch(/about 8 in 10 product reads/);
   });
 
   it("the db is fine (about 75% utilised) before the outage and over 100% utilised during it", () => {
