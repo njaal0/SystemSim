@@ -1,8 +1,17 @@
 // Add an index: reads get much faster, writes a little slower, and it takes storage.
+//
+// The index is created on the database and reaches every read replica too
+// (components/readReplica.ts), as in a real database, where an index built
+// on the primary is replicated to its copies. So "replica, then index" ends
+// with the same replica as "index, then replica" (which copies the indexed
+// database). Each node's own service times and storage are scaled, so a
+// replica that differs from the database keeps its own numbers.
 
-import { database, DatabaseConfigSchema } from "../components/database.ts";
+import { database, DatabaseConfigSchema, type DatabaseConfig } from "../components/database.ts";
+import { readReplica } from "../components/readReplica.ts";
+import type { Operation } from "../scenario/operation.ts";
 import type { SimState } from "../simulation/state.ts";
-import { findTarget } from "./targets.ts";
+import { allTargets, findTarget } from "./targets.ts";
 import { CHOICE_TUNING } from "./tuning.ts";
 import type { Choice } from "./types.ts";
 
@@ -10,30 +19,41 @@ const ID = "addDatabaseIndex";
 
 const target = (state: SimState) => findTarget(state, database.type, DatabaseConfigSchema);
 
+/**
+ * The setConfig that indexes one node: both service times and the storage
+ * scaled. `serviceTimeMs` is replaced as a whole (setConfig merges
+ * shallowly), so the patch gives both classes.
+ */
+function indexNode(node: string, config: DatabaseConfig): Operation {
+  const { read, write } = config.serviceTimeMs;
+  const serviceTimeMs = {
+    read: read * CHOICE_TUNING.indexReadServiceFactor,
+    write: write * CHOICE_TUNING.indexWriteServiceFactor,
+  };
+  const storageGb = config.storageGb * CHOICE_TUNING.indexStorageFactor;
+  return { op: "setConfig", node, patch: { serviceTimeMs, storageGb } };
+}
+
 export const addDatabaseIndex: Choice = {
   id: ID,
   label: "Add a database index",
   description: "Index the columns the shop searches by, so reads no longer scan whole tables.",
 
-  /** Once only: a second index on the same columns would do nothing. Tracked in `appliedChoices`. */
+  /**
+   * Once only: a second index on the same columns would do nothing. Tracked
+   * in `appliedChoices`. A replica added after the index copies the indexed
+   * database, so it never needs the index again either.
+   */
   isAvailable(state) {
     return target(state) !== undefined && !state.appliedChoices.includes(ID);
   },
 
-  /**
-   * Scales both service times and the storage. `serviceTimeMs` is replaced
-   * as a whole (setConfig merges shallowly), so the patch gives both classes.
-   */
+  /** One setConfig for the database, then one for each read replica, in node order. */
   operations(state) {
     const db = target(state);
     if (db === undefined) return [];
-    const { read, write } = db.config.serviceTimeMs;
-    const serviceTimeMs = {
-      read: read * CHOICE_TUNING.indexReadServiceFactor,
-      write: write * CHOICE_TUNING.indexWriteServiceFactor,
-    };
-    const storageGb = db.config.storageGb * CHOICE_TUNING.indexStorageFactor;
-    return [{ op: "setConfig", node: db.node.id, patch: { serviceTimeMs, storageGb } }];
+    const replicas = allTargets(state, readReplica.type, DatabaseConfigSchema);
+    return [db, ...replicas].map(({ node, config }) => indexNode(node.id, config));
   },
 
   notes: [

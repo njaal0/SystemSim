@@ -13,7 +13,7 @@ import { handle, type TickMetrics } from "../engine";
 import coldCache from "./cold-cache.json";
 import growingPains from "./growing-pains.json";
 import { ASSUMED_TICKS_PER_SECOND, getScenario, LATENCY_TARGET_MS, scenarios } from "./index.ts";
-import { at, db, firstTick, looksWrong, outcome, run, type Outcome } from "./scenarioRuns.ts";
+import { at, db, firstTick, looksWrong, outcome, run, runSchedule, type Outcome } from "./scenarioRuns.ts";
 
 /** "Something goes wrong within about 60 seconds" of playback, in ticks. */
 const FIRST_VISIT_TICKS = 60 * ASSUMED_TICKS_PER_SECOND;
@@ -95,15 +95,34 @@ describe("intro facts match the scenario files", () => {
     return config.servers;
   };
 
-  it("Cold cache: users, app servers and when the cache fails", () => {
+  it("Cold cache: users, app servers, and when the cache fails and comes back", () => {
     const text = introText("cold-cache");
-    const crash = coldCache.incidents[0];
-    if (crash === undefined) throw new Error("no incident");
+    const [crash, back] = coldCache.incidents;
+    if (crash === undefined || back === undefined) throw new Error("no incident");
 
     expect(text).toContain(users(coldCache.load.users.users));
     expect(text).toContain(`${NUMBER_WORDS[appServers(coldCache.architecture.nodes)] ?? "?"} app servers`);
     expect(text).toContain(`tick ${crash.atTick}`);
     expect(text).toContain(`${crash.atTick / ASSUMED_TICKS_PER_SECOND} seconds at normal speed`);
+    expect(text).toContain(`tick ${back.atTick} the cache comes back`);
+    expect(back.operations).toEqual([{ op: "setHealth", node: "cache", health: "up" }]);
+  });
+
+  it("Cold cache: says there are several ways to respond", () => {
+    expect(introText("cold-cache")).toContain("There are several ways to respond:");
+  });
+
+  it("Cold cache: names every choice the scenario offers, so none is singled out by leaving it out", () => {
+    const text = introText("cold-cache").toLowerCase();
+    const loaded = handle(null, { type: "load", scenario: coldCache }).events.find((event) => event.type === "loaded");
+    if (loaded?.type !== "loaded") throw new Error("Cold cache did not load");
+    // "Stop turning away browsing" only undoes "Turn away some browsing".
+    const offered = loaded.choices.filter((choice) => choice.id !== "stopShedding");
+
+    expect(offered.map((choice) => choice.id)).toEqual(
+      coldCache.availableChoices.filter((id) => id !== "stopShedding"),
+    );
+    for (const choice of offered) expect(text).toContain(choice.label.toLowerCase());
   });
 
   it("Growing pains: growth, app servers, read share and the time scale", () => {
@@ -244,6 +263,71 @@ describe("Growing pains", () => {
       const indexStorage = o(proactive("addDatabaseIndex")).finalCostUsd - o(none()).finalCostUsd;
       expect(combo.finalCostUsd).toBeCloseTo(o(proactive("addCache")).finalCostUsd + indexStorage, 6);
     });
+    it("addReadReplica: halves the database's reads, so it stays under 100% for longer, at the price of a second database", () => {
+      // Reads are shared equally between the database and the replica; every
+      // order still goes to the database. Recorded at tick 200 (about 7,300
+      // users): db utilisation 0.85 with a replica, 1.51 without; the
+      // replica itself 0.66. With a replica the db passes 100% around tick 245.
+      const replicated = proactive("addReadReplica");
+      for (let tick = 150; tick <= 200; tick++) {
+        expect(db(at(replicated, tick)).utilisation).toBeLessThan(1);
+        expect(at(replicated, tick).nodes["replica"]?.utilisation).toBeLessThan(1);
+        expect(db(at(none(), tick)).utilisation).toBeGreaterThan(1);
+      }
+      // Recorded: 428 vs 298 USD a month.
+      expect(o(replicated).finalCostUsd).toBeGreaterThan(o(none()).finalCostUsd);
+    });
+
+    it("replica + cache: the cache sits in front of both databases, with no failures over the whole run", () => {
+      const both = proactive("addReadReplica", "addCache");
+      const last = at(both, 599);
+      // Everything the cache forwards (its writes and read misses) reaches one
+      // of the two: writes go only to the db, read misses are shared.
+      expect(last.nodes["replica"]?.arrivalsRps).toBeGreaterThan(0);
+      expect(db(last).arrivalsRps + (last.nodes["replica"]?.arrivalsRps ?? 0)).toBeCloseTo(
+        last.nodes["cache"]?.forwardedRps ?? Number.NaN,
+        6,
+      );
+      expect(o(both).failedRequestSeconds).toBeLessThan(1);
+      expect(o(both).peakDbUtilisation).toBeLessThan(1);
+    });
+
+    it("replica + index: the order does not matter, because the index reaches the replica too", () => {
+      // An index built on the primary is replicated, so a replica added
+      // before the index ends up exactly like one copied from the indexed
+      // database. Recorded at tick 599: db 1.025, replica 0.45 either way
+      // (without the index on the replica, it would be at 1.80, with failures).
+      const replicaFirst = proactive("addReadReplica", "addDatabaseIndex");
+      const indexFirst = proactive("addDatabaseIndex", "addReadReplica");
+      const utilisations = (metrics: TickMetrics[], tick: number) => ({
+        db: db(at(metrics, tick)).utilisation,
+        replica: at(metrics, tick).nodes["replica"]?.utilisation,
+      });
+      for (const tick of [200, 400, 599]) {
+        expect(utilisations(replicaFirst, tick)).toEqual(utilisations(indexFirst, tick));
+      }
+      expect(utilisations(replicaFirst, 599).replica).toBeLessThan(0.5);
+      expect(o(replicaFirst)).toEqual(o(indexFirst));
+    });
+
+    it("replica, then upgrades: the replica is upgraded with the database, so neither becomes the bottleneck", () => {
+      // Recorded at tick 400: db 0.20, replica 0.15; at tick 550: db 0.27,
+      // replica 0.21; no errors; 1,548 USD a month. If the upgrades left the
+      // replica at 2 cores, it would be at 1.23 and 1.66, with 8% and 18% errors.
+      const upgraded = runSchedule(growingPains, [
+        [PROACTIVE_TICK, ["addReadReplica"]],
+        [100, ["upgradeDatabase"]],
+        [200, ["upgradeDatabase"]],
+        [300, ["upgradeDatabase"]],
+      ]);
+      for (const tick of [400, 550]) {
+        const m = at(upgraded, tick);
+        expect(db(m).utilisation).toBeLessThan(1);
+        expect(m.nodes["replica"]?.utilisation).toBeLessThan(1);
+        expect(m.errorRate).toBeLessThan(0.01);
+      }
+      expect(o(upgraded).finalCostUsd).toBeGreaterThan(o(proactive("addReadReplica")).finalCostUsd);
+    });
   });
 
   describe("choices made after errors start (tick 150)", () => {
@@ -276,6 +360,21 @@ describe("Growing pains", () => {
       const cache = recoveredAt(reactive("addCache"));
       expect(cache).toBeGreaterThan(recoveredAt(reactive("addDatabaseIndex")) + 5);
       expect(cache).toBeGreaterThan(recoveredAt(reactive("upgradeDatabase")) + 5);
+    });
+
+    it("addReadReplica brings the db below 100% and errors under 1%, until growth overtakes it again", () => {
+      // Recorded: db utilisation 1.17 -> 0.65, errors under 1% at tick 151;
+      // the db is over 100% again at tick 243, errors over 1% at tick 276.
+      const replicated = reactive("addReadReplica");
+      expect(db(at(replicated, REACTIVE_TICK - 1)).utilisation).toBeGreaterThan(1);
+      expect(db(at(replicated, REACTIVE_TICK)).utilisation).toBeLessThan(1);
+      const recovered = recoveredAt(replicated);
+      expect(recovered).toBeGreaterThan(REACTIVE_TICK);
+      expect(recovered).toBeLessThanOrEqual(REACTIVE_TICK + RECOVERY_TICKS);
+      expect(firstTick(replicated, (m) => m.tick > REACTIVE_TICK && db(m).utilisation > 1)).toBeGreaterThan(
+        REACTIVE_TICK + RECOVERY_TICKS,
+      );
+      expect(firstTick(replicated, (m) => m.tick > recovered && m.errorRate > 0.01)).toBeGreaterThan(recovered);
     });
 
     it("addAppServer does not help: the error rate stays over 1% to the end", () => {
@@ -396,6 +495,150 @@ describe("Cold cache", () => {
     const late = o(run(coldCache, ["upgradeDatabase"], 70));
     expect(late.failedRequestSeconds).toBeLessThan(0.5 * o(none()).failedRequestSeconds);
     expect(late.failedRequestSeconds).toBeGreaterThan(o(run(coldCache, ["upgradeDatabase"], 30)).failedRequestSeconds);
+  });
+
+  it("upgrading the db during the outage brings it below 100% for the rest of it", () => {
+    const upgraded = run(coldCache, ["upgradeDatabase"], OUTAGE_START + 1);
+    expect(outage(upgraded).filter((m) => m.tick > OUTAGE_START).every((m) => db(m).utilisation < 1)).toBe(true);
+  });
+
+  it("a read replica added before the outage, or at its start, takes half the reads off the db: no failures, at a higher cost", () => {
+    // Behind the cache, the replica shares the cache's read misses; while the
+    // cache is down (bypassed) it shares every read. Recorded during the
+    // outage: db utilisation 1.025 with a replica (2.31 without), the replica
+    // 0.45. The db is still just over capacity, so its queue grows slowly and
+    // p99 goes over target, but nothing times out within the outage.
+    // Recorded cost: 550 vs 414 USD a month.
+    for (const atTick of [30, OUTAGE_START]) {
+      const replicated = run(coldCache, ["addReadReplica"], atTick);
+      for (const m of outage(replicated)) {
+        expect(db(m).utilisation).toBeLessThan(db(at(none(), m.tick)).utilisation);
+      }
+      expect(o(replicated).peakDbUtilisation).toBeLessThan(0.5 * o(none()).peakDbUtilisation);
+      expect(o(replicated).failedRequestSeconds).toBeLessThan(1);
+      expect(o(none()).failedRequestSeconds).toBeGreaterThan(1000);
+      expect(o(replicated).finalCostUsd).toBeGreaterThan(o(none()).finalCostUsd);
+    }
+  });
+
+  it("a read replica added later in the outage still leaves some requests failing, but fewer than doing nothing", () => {
+    // Recorded: 2,524 failed requests with a replica added at tick 70, 8,696 at tick 90.
+    const failed = (atTick: number) => o(run(coldCache, ["addReadReplica"], atTick)).failedRequestSeconds;
+    expect(failed(70)).toBeGreaterThan(1000);
+    expect(failed(90)).toBeGreaterThan(failed(70));
+    expect(failed(90)).toBeLessThan(o(none()).failedRequestSeconds);
+  });
+
+  it("with a replica the db stays just above 100% in the outage: every order still goes to it", () => {
+    const replicated = run(coldCache, ["addReadReplica"], 30);
+    for (const m of outage(replicated)) {
+      expect(db(m).utilisation).toBeGreaterThan(1);
+      expect(db(m).utilisation).toBeLessThan(1.1);
+      // All 100 orders a second and half of the 900 reads.
+      expect(db(m).arrivalsRps).toBeCloseTo(m.offeredRps.write + 0.5 * m.offeredRps.read, 3);
+      expect(m.nodes["replica"]?.arrivalsRps).toBeCloseTo(0.5 * m.offeredRps.read, 3);
+      // Orders alone use more than half of the db's 2 cores.
+      const dbConfig = coldCache.architecture.nodes.find((n) => n.type === "database")?.config;
+      const orderShare = (m.offeredRps.write * (dbConfig?.serviceTimeMs?.write ?? 0)) / 1000 / (dbConfig?.cores ?? 1);
+      expect(orderShare).toBeGreaterThan(0.5);
+      expect(m.failedRps).toBeLessThan(NO_ERRORS);
+    }
+    // Without the replica the db is far over capacity.
+    expect(outage(none()).every((m) => db(m).utilisation > 1.4)).toBe(true);
+  });
+
+  it("offers the responses to the outage in a fixed order", () => {
+    expect(coldCache.availableChoices).toEqual([
+      "restartCache",
+      "shedBrowsing",
+      "stopShedding",
+      "addReadReplica",
+      "upgradeDatabase",
+      "addAppServer",
+    ]);
+  });
+
+  it("restarting the cache early gives fewer failures, but the db stays over 100% while the cache warms", () => {
+    // The UI applies a choice at the start of the next tick, so the earliest
+    // a visitor can restart the crashed cache is tick 61. Recorded: 7,964
+    // failed requests (26,962 with no choice); the db is over 100% from
+    // tick 60 to 123, against 60 to 182 with no choice.
+    const RESTART = OUTAGE_START + 1;
+    const restarted = run(coldCache, ["restartCache"], RESTART);
+    expect(o(restarted).failedRequestSeconds).toBeLessThan(0.5 * o(none()).failedRequestSeconds);
+    // It comes back empty: the db is still over 100% for a while after the restart.
+    const overAfterRestart = restarted.filter((m) => m.tick > RESTART && db(m).utilisation > 1).length;
+    expect(overAfterRestart).toBeGreaterThan(30);
+    expect(at(restarted, RESTART).nodes["cache"]?.health.status).toBe("up");
+    // ...but it recovers sooner than when the cache comes back by itself at tick 120.
+    const lastOver = (metrics: TickMetrics[]) => Math.max(...metrics.filter((m) => db(m).utilisation > 1).map((m) => m.tick));
+    expect(lastOver(restarted)).toBeLessThan(lastOver(none()));
+  });
+
+  it("after a restart, the tick 120 incident is reported as changing nothing", () => {
+    const back = (metrics: TickMetrics[]) => at(metrics, OUTAGE_END).events.filter((e) => e.kind === "incident");
+    expect(back(run(coldCache, ["restartCache"], OUTAGE_START + 1))).toEqual([
+      { kind: "incident", text: "The cache server is back, but empty", noEffect: true },
+    ]);
+    expect(back(none())).toEqual([{ kind: "incident", text: "The cache server is back, but empty" }]);
+  });
+
+  it("turning away browsing at the start of the outage keeps the db below 100%, at no extra cost and with no failures at the db", () => {
+    // Recorded with shedding from tick 60: db 0.935 during the outage
+    // (orders alone use 0.575), p99 150 ms, error rate 0.54: the 540 rps
+    // turned away at the load balancer (60% of 900 reads) are its only
+    // failures, and none of them is an order. Measured alternatives: 0.5
+    // leaves the db at 1.025 (p99 up to 1.9 s), 0.7 gives 0.845.
+    const share = 0.6;
+    const shedding = run(coldCache, ["shedBrowsing"], OUTAGE_START);
+    for (const m of shedding.slice(OUTAGE_START, 200)) {
+      expect(db(m).utilisation).toBeLessThan(1);
+      expect(db(m).failedRps).toBeLessThan(NO_ERRORS);
+      expect(m.nodes["lb"]?.failedRps).toBeCloseTo(share * m.offeredRps.read, 6);
+      // What it turns away is all that fails. Failures are not exposed per
+      // class, but the load balancer never sheds writes, so this also means
+      // no order fails.
+      expect(m.failedRps).toBeCloseTo(share * m.offeredRps.read, 6);
+      expect(m.latency.p99Ms).toBeLessThan(LATENCY_TARGET_MS);
+    }
+    expect(o(shedding).finalCostUsd).toBe(o(none()).finalCostUsd);
+    // The trade-off: it turns away more requests in total than doing nothing loses to timeouts.
+    expect(o(shedding).failedRequestSeconds).toBeGreaterThan(o(none()).failedRequestSeconds);
+  });
+
+  it("shedding stays on after the cache has recovered, until it is stopped", () => {
+    const shedding = run(coldCache, ["shedBrowsing"], OUTAGE_START);
+    // Long after the cache is back and warm, browsing is still turned away.
+    expect(at(shedding, 250).nodes["lb"]?.failedRps).toBeCloseTo(0.6 * at(shedding, 250).offeredRps.read, 6);
+    expect(at(none(), 250).failedRps).toBeLessThan(NO_ERRORS);
+
+    const stopped = runSchedule(coldCache, [
+      [OUTAGE_START, ["shedBrowsing"]],
+      [250, ["stopShedding"]],
+    ]);
+    for (const m of stopped.slice(250)) {
+      expect(m.nodes["lb"]?.failedRps).toBe(0);
+      expect(m.failedRps).toBeLessThan(NO_ERRORS);
+    }
+  });
+
+  it("conserves requests end to end with shedding, on its own and stopped during the outage", () => {
+    const schedules = [
+      run(coldCache, ["shedBrowsing"], OUTAGE_START),
+      runSchedule(coldCache, [
+        [OUTAGE_START, ["shedBrowsing"]],
+        [90, ["stopShedding"]],
+      ]),
+    ];
+    for (const metrics of schedules) {
+      const total = (f: (m: TickMetrics) => number) => metrics.reduce((sum, m) => sum + f(m), 0);
+      const last = metrics[metrics.length - 1]!;
+      const backlog = Object.values(last.nodes).reduce((sum, n) => sum + n.backlog, 0);
+      const offered = total((m) => m.offeredRps.total);
+      // pendingRetryRps in the last tick is what is still waiting to be retried.
+      const accounted = total((m) => m.completedRps) + total((m) => m.failedRps) + backlog + last.pendingRetryRps;
+      expect(Math.abs(offered - accounted) / offered).toBeLessThan(1e-9);
+    }
   });
 
   it("adding an app server does not help: the db is the bottleneck", () => {

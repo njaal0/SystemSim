@@ -29,7 +29,7 @@ function input(
     entry: order[0] ?? "",
     order,
     nodes: new Map(nodes),
-    outEdges: new Map(order.map((id) => [id, edges.filter(([from]) => from === id).map(([, to]) => to)])),
+    outEdges: new Map(order.map((id) => [id, edges.filter(([from]) => from === id).map(([from, to]) => ({ from, to }))])),
     retries,
     tickSeconds: 1,
   };

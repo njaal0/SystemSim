@@ -34,5 +34,5 @@
     "readRatio": 0.9
   },
   "incidents": [],
-  "availableChoices": ["addAppServer", "addDatabaseIndex", "addCache", "upgradeDatabase"]
+  "availableChoices": ["addAppServer", "addDatabaseIndex", "addCache", "upgradeDatabase", "addReadReplica"]
 }

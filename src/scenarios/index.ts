@@ -59,9 +59,13 @@ const INTROS: Readonly<Record<string, ScenarioIntro>> = {
       "The load is steady and high. The cache answers about 7 in 10 of the requests that reach it (8 in 10 product " +
       "reads; each order invalidates an entry), so the database only sees cache misses and orders, and it copes. " +
       "At about tick 60 (20 seconds at normal speed) the cache fails, and every read goes to the database. " +
-      "Later the cache comes back, but empty, and has to warm up again.",
+      "At about tick 120 the cache comes back by itself, but empty, and has to warm up again. " +
+      "There are several ways to respond: restart the cache, turn away some browsing (load shedding), add a " +
+      "read replica, upgrade the database server or add an app server. Each has its own cost and side effects. " +
+      "You can make a choice whenever it is offered, and the event log records when you made it.",
     watch:
       "When the cache fails, watch the database in the diagram and the latency and error graphs. " +
+      "Product page views that the load balancer turns away count as errors on the error graph. " +
       "The event log says what happened and when.",
     accuracy:
       "One tick is one second of simulated traffic. Capacities and prices are illustrative: " +
@@ -73,8 +77,8 @@ const INTROS: Readonly<Record<string, ScenarioIntro>> = {
       "writes are “Place order”. Requests go through a load balancer to four app servers and one database.",
     whatHappens:
       "Over the run, traffic grows twentyfold, to 20,000 active users, and the database becomes the bottleneck. " +
-      "There are several ways to respond, each with its own cost and side effects. You can make a choice at any " +
-      "time, and the event log notes what it changes.",
+      "There are several ways to respond, each with its own cost and side effects. You can make a choice " +
+      "whenever it is offered, and the event log records when you made it.",
     watch:
       "Watch the database’s utilisation in the diagram, and the latency, errors and monthly cost in the graphs. " +
       "Compare how they move after each choice.",

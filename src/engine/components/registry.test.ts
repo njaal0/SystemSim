@@ -3,8 +3,8 @@ import { describe, expect, it } from "vitest";
 import { componentTypeNames, getComponentType, parseComponentConfig } from "./registry.ts";
 
 describe("component registry", () => {
-  it("registers the four first-version types", () => {
-    expect(componentTypeNames().sort()).toEqual(["appServer", "cache", "database", "loadBalancer"]);
+  it("registers the five component types", () => {
+    expect(componentTypeNames().sort()).toEqual(["appServer", "cache", "database", "loadBalancer", "readReplica"]);
   });
 
   it("returns undefined for unknown types, including prototype names", () => {

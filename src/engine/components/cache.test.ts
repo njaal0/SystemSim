@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { cache, CacheConfigSchema, effectiveHitRate, type CacheConfig, type CacheState } from "./cache.ts";
+import { cache, CacheConfigSchema, cacheWarmth, effectiveHitRate, type CacheConfig, type CacheState } from "./cache.ts";
 import { database, DatabaseConfigSchema } from "./database.ts";
 import type { ComponentHealth, Rates } from "./types.ts";
 
@@ -230,5 +230,19 @@ describe("cache timeout vs fixed latency", () => {
     });
     expect(result.failed.read).toBeLessThan(0.1);
     expect(result.latency.read.p99Ms).toBeLessThanOrEqual(1);
+  });
+});
+
+describe("cacheWarmth", () => {
+  it("reads the warmth from a cache's state", () => {
+    expect(cacheWarmth(cache.initialState(CacheConfigSchema.parse({})))).toBe(1);
+    expect(cacheWarmth({ backlog: 0, warmth: 0.25 })).toBe(0.25);
+  });
+
+  it("counts a missing or invalid warmth as 0 and clamps one outside [0, 1]", () => {
+    for (const state of [undefined, null, 3, {}, { warmth: "full" }, { warmth: Number.NaN }, { warmth: -1 }]) {
+      expect(cacheWarmth(state)).toBe(0);
+    }
+    expect(cacheWarmth({ warmth: 2 })).toBe(1);
   });
 });

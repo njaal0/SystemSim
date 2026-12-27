@@ -11,6 +11,7 @@ import { appServer } from "./appServer.ts";
 import { cache } from "./cache.ts";
 import { database } from "./database.ts";
 import { loadBalancer } from "./loadBalancer.ts";
+import { readReplica } from "./readReplica.ts";
 import type { ComponentStepInput, ComponentStepResult, ComponentType } from "./types.ts";
 
 /**
@@ -60,6 +61,7 @@ const REGISTRY: Readonly<Record<string, AnyComponentType>> = Object.freeze({
   [appServer.type]: erase(appServer),
   [cache.type]: erase(cache),
   [database.type]: erase(database),
+  [readReplica.type]: erase(readReplica),
 });
 
 /** Names of all registered types, e.g. ["loadBalancer", "appServer", ...]. */

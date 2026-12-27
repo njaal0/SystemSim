@@ -221,4 +221,33 @@ describe("layoutGraph", () => {
     expectEdgesRightwards(afterLayout, after.state.edges);
     expect(afterLayout.edges).toHaveLength(after.state.edges.length);
   });
+
+  it.each([
+    ["growing-pains", "app"],
+    ["cold-cache", "cache"],
+  ])("puts a read replica in %s beside the database, below it, both fed straight from the %s", (id, upstream) => {
+    const after = runScenario(id, 1, [{ type: "choose", choiceId: "addReadReplica" }]);
+    const layout = layoutGraph(after.state.nodes, after.state.edges, after.state.entry);
+    const replica = after.state.nodes.find((node) => node.type === "readReplica");
+    if (replica === undefined) throw new Error("no replica added");
+
+    expect(after.state.edges.find((edge) => edge.to === replica.id)).toMatchObject({ from: upstream, classes: ["read"] });
+    expect(columnOf(layout, replica.id)).toBe(columnOf(layout, "db"));
+    expect(columnOf(layout, upstream)).toBe(columnOf(layout, "db") - 1);
+    expect(placed(layout, "db").row).toBe(0);
+    expect(placed(layout, replica.id).row).toBe(1);
+    expect(placed(layout, replica.id).y).toBeGreaterThanOrEqual(placed(layout, "db").y + NODE_HEIGHT);
+    expectDistinctPositions(layout);
+    expectEdgesRightwards(layout, after.state.edges);
+    expect(layout.edges).toHaveLength(after.state.edges.length);
+    expect(layout.edges.some((edge) => edge.arcs)).toBe(false);
+    // The upstream node sits between its two targets, so the two edges fan
+    // out up and down and their labels are on either side of it.
+    const toDb = layout.edges.find((edge) => edge.from === upstream && edge.to === "db");
+    const toReplica = layout.edges.find((edge) => edge.from === upstream && edge.to === replica.id);
+    if (toDb === undefined || toReplica === undefined) throw new Error("edges not laid out");
+    expect(toDb.y2).toBeLessThan(toDb.y1);
+    expect(toReplica.y2).toBeGreaterThan(toReplica.y1);
+    expect(toReplica.labelY - toDb.labelY).toBeGreaterThan(NODE_HEIGHT / 2);
+  });
 });

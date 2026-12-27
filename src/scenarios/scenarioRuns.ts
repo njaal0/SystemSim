@@ -2,20 +2,30 @@
 // scenarios.calibration.test.ts. Not imported by the scenario list or the UI.
 //
 // A run drives a scenario through `handle()`, exactly as the UI will: load,
-// step to the tick where a choice is made, step with the choice, then step to
-// the end. Runs are memoised, so each one is simulated once per test file,
+// step to each tick where a choice is made, step with the choice, then step
+// to the end. Runs are memoised, so each one is simulated once per test file,
 // lazily, inside the first test that needs it (a failure then shows up as
 // that named test, not as a collection error).
 
 import { handle, type EngineState, type NodeMetrics, type TickMetrics } from "../engine";
 import { LATENCY_TARGET_MS } from "./index.ts";
 
+/** Choices to make, by tick, in tick order: `[[60, ["shedBrowsing"]], [250, ["stopShedding"]]]`. */
+export type Schedule = ReadonlyArray<readonly [tick: number, choices: readonly string[]]>;
+
 /**
- * Loads `scenario` and runs it to the end. The choices, if any, are made at
- * `atTick`, in the order given. Throws if anything comes back as an error or
- * a rejected event, or if a choice is not recorded on its tick.
+ * Loads `scenario` and runs it to the end, making each scheduled tick's
+ * choices on that tick, in the order given. Throws if the scheduled ticks
+ * are not strictly increasing, if anything comes back as an error or a
+ * rejected event, or if a choice is not recorded on its tick.
  */
-function simulate(scenario: unknown, choices: readonly string[], atTick: number): TickMetrics[] {
+function simulate(scenario: unknown, schedule: Schedule): TickMetrics[] {
+  schedule.forEach(([tick], i) => {
+    const previous = schedule[i - 1];
+    if (previous !== undefined && tick <= previous[0]) {
+      throw new Error(`schedule ticks must be strictly increasing: ${previous[0]} then ${tick}`);
+    }
+  });
   const loaded = handle(null, { type: "load", scenario });
   for (const event of loaded.events) {
     if (event.type === "error") throw new Error(`load failed: ${event.message}`);
@@ -35,10 +45,9 @@ function simulate(scenario: unknown, choices: readonly string[], atTick: number)
     return finished;
   };
 
-  const actions = choices.map((choiceId) => ({ type: "choose", choiceId }));
-  if (actions.length > 0) {
-    stepOnce(atTick);
-    stepOnce(1, actions);
+  for (const [tick, choices] of schedule) {
+    if (tick > metrics.length) stepOnce(tick - metrics.length);
+    stepOnce(1, choices.map((choiceId) => ({ type: "choose", choiceId })));
   }
   while (!stepOnce(600)) {
     // Steps until the run is finished.
@@ -46,21 +55,26 @@ function simulate(scenario: unknown, choices: readonly string[], atTick: number)
 
   const rejected = metrics.flatMap((m) => m.events).filter((e) => e.kind === "rejected");
   if (rejected.length > 0) throw new Error(`rejected: ${JSON.stringify(rejected)}`);
-  if (actions.length > 0) {
-    const made = metrics[atTick]?.events.filter((e) => e.kind === "choice") ?? [];
-    if (made.length !== actions.length) throw new Error(`expected ${actions.length} choices at tick ${atTick}`);
+  for (const [tick, choices] of schedule) {
+    const made = metrics[tick]?.events.filter((e) => e.kind === "choice") ?? [];
+    if (made.length !== choices.length) throw new Error(`expected ${choices.length} choices at tick ${tick}`);
   }
   return metrics;
 }
 
 const memo = new Map<string, TickMetrics[]>();
 
-/** `simulate`, memoised on the scenario id, the choices and the tick. */
+/** `simulate` with the choices, if any, made at `atTick`; memoised. */
 export function run(scenario: { id: string }, choices: readonly string[] = [], atTick = 0): TickMetrics[] {
-  const key = `${scenario.id}|${choices.join("+")}|${choices.length > 0 ? atTick : "-"}`;
+  return runSchedule(scenario, choices.length > 0 ? [[atTick, choices]] : []);
+}
+
+/** `simulate` with choices on several ticks; memoised on the scenario id and the schedule. */
+export function runSchedule(scenario: { id: string }, schedule: Schedule): TickMetrics[] {
+  const key = `${scenario.id}|${schedule.map(([tick, choices]) => `${tick}:${choices.join("+")}`).join(",")}`;
   let metrics = memo.get(key);
   if (metrics === undefined) {
-    metrics = simulate(scenario, choices, atTick);
+    metrics = simulate(scenario, schedule);
     memo.set(key, metrics);
   }
   return metrics;

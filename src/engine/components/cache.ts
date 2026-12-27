@@ -20,6 +20,9 @@
 // share of writes in the work the cache handles this tick, its backlog and
 // arrivals combined (see mixedQueue.ts), so it stays right while a backlog
 // drains with nothing new arriving.
+// Known limit: because invalidation follows the write SHARE, fewer reads
+// (e.g. reads shed at the load balancer) also lower the hit rate of the
+// reads that remain, which a real cache would not do.
 //
 // Warmth, in [0, 1], is how full the cache is:
 // - it drops to 0 while the cache is down (memory is lost);
@@ -79,6 +82,16 @@ export interface CacheState extends QueueState {
  */
 export function effectiveHitRate(hitRate: number, warmth: number, writeShare: number): number {
   return clampUnit(hitRate) * clampUnit(warmth) * (1 - clampUnit(writeShare));
+}
+
+/**
+ * A cache node's warmth, 0 (empty) to 1 (full), read from its stored state,
+ * which the core keeps as `unknown`. A missing or invalid warmth counts as 0;
+ * one outside [0, 1] is clamped.
+ */
+export function cacheWarmth(state: unknown): number {
+  if (typeof state !== "object" || state === null || !("warmth" in state)) return 0;
+  return typeof state.warmth === "number" ? clampUnit(state.warmth) : 0;
 }
 
 export const cache: ComponentType<CacheConfig, CacheState> = {

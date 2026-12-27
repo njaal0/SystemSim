@@ -36,6 +36,20 @@ export function findTarget<Config>(state: SimState, type: string, schema: z.ZodT
   return parsed.success ? { node, config: parsed.data } : undefined;
 }
 
+/**
+ * Every node of this component type with its typed config, in declaration
+ * order. A node whose config does not parse (only possible in a hand-edited
+ * saved state) is skipped, as `findTarget` treats such a node as missing.
+ */
+export function allTargets<Config>(state: SimState, type: string, schema: z.ZodType<Config>): Target<Config>[] {
+  return state.nodes
+    .filter((node) => node.type === type)
+    .flatMap((node) => {
+      const parsed = schema.safeParse(node.config);
+      return parsed.success ? [{ node, config: parsed.data }] : [];
+    });
+}
+
 /** `base` if no node has that id, otherwise `base-2`, `base-3`, ... */
 export function unusedNodeId(state: SimState, base: string): string {
   const taken = new Set(state.nodes.map((node) => node.id));

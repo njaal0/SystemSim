@@ -6,6 +6,8 @@
 // declared in the scenario. That makes the order, and so every result,
 // deterministic.
 
+import { classGapMessage, findClassGap, type ClassEdge } from "../scenario/edgeClasses.ts";
+
 /** The end points of an edge; the only part of an edge the order needs. */
 export interface EdgeEnds {
   readonly from: string;
@@ -74,11 +76,12 @@ export interface EdgeRef<E extends EdgeEnds> {
  * Checks the graph and builds the lookups for one tick.
  *
  * Throws "corrupt simulation state: …" if two nodes share an id, an edge
- * names a node that does not exist, or the edges form a cycle. A state made
- * by createSimulation and step never has these problems, so they can only
- * come from a bug (or a hand-edited saved state).
+ * names a node that does not exist, the edges form a cycle, or a node with
+ * outgoing edges has none for some request class (scenario/edgeClasses.ts).
+ * A state made by createSimulation and step never has these problems, so
+ * they can only come from a bug (or a hand-edited saved state).
  */
-export function tickGraph<E extends EdgeEnds>(nodeIds: readonly string[], edges: readonly E[]): TickGraph<E> {
+export function tickGraph<E extends ClassEdge>(nodeIds: readonly string[], edges: readonly E[]): TickGraph<E> {
   const indexById = new Map<string, number>();
   const outEdges = new Map<string, EdgeRef<E>[]>();
   const inEdges = new Map<string, EdgeRef<E>[]>();
@@ -106,6 +109,8 @@ export function tickGraph<E extends EdgeEnds>(nodeIds: readonly string[], edges:
     // The ends were checked above, so a cycle is the only way to get here.
     throw corrupt("the edges form a cycle");
   }
+  const gap = findClassGap(edges);
+  if (gap !== undefined) throw corrupt(classGapMessage(gap));
   return { order, indexById, outEdges, inEdges };
 }
 

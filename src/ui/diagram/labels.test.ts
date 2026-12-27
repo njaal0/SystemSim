@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { formatRetries, hasNoCapacity, healthLabel, shortId } from "./labels.ts";
+import { edgeClassesLabel, formatRetries, hasNoCapacity, healthLabel, shortId, typeLabel } from "./labels.ts";
 
 describe("diagram labels", () => {
   it("labels retries with the shared rate format", () => {
@@ -21,6 +21,21 @@ describe("diagram labels", () => {
     expect(hasNoCapacity({ status: "degraded", factor: 0 })).toBe(true);
     expect(hasNoCapacity({ status: "degraded", factor: 0.2 })).toBe(false);
     expect(hasNoCapacity({ status: "up", factor: 1 })).toBe(false);
+  });
+
+  it("names a read replica, and falls back to the raw type for an unknown one", () => {
+    expect(typeLabel("readReplica")).toBe("Read replica");
+    expect(typeLabel("database")).toBe("Database");
+    expect(typeLabel("queue")).toBe("queue");
+  });
+
+  it("says which classes an edge carries only when it does not carry them all", () => {
+    expect(edgeClassesLabel(["read"])).toBe("reads only");
+    expect(edgeClassesLabel(["write"])).toBe("writes only");
+    expect(edgeClassesLabel(undefined)).toBeUndefined();
+    expect(edgeClassesLabel([])).toBeUndefined();
+    expect(edgeClassesLabel(["read", "write"])).toBeUndefined();
+    expect(edgeClassesLabel(["write", "read"])).toBeUndefined();
   });
 
   it("shortens ids longer than 16 characters", () => {

@@ -1,8 +1,8 @@
 // Insert a cache between the app servers and the database.
 //
-// One operation: insertNode on the edge app -> db. It replaces that edge
-// with app -> cache and cache -> db in one step, so the app is never left
-// without a path to the database.
+// The main operation: insertNode on the edge app -> db. It replaces that
+// edge with app -> cache and cache -> db in one step, so the app is never
+// left without a path to the database.
 //
 // The cache has the cache type's default config, except that it starts cold
 // (`startWarm: false`): a new cache is empty and warms up as reads fill it.
@@ -15,11 +15,32 @@
 // app -> cache has nothing to retry. The retries in flight still reach the
 // database next tick, so making this choice during an overload causes no
 // burst of failures.
+//
+// After a read replica (addReadReplica.ts), the cache goes in front of both
+// databases. If the app also has a reads-only edge app -> replica, two more
+// operations move it behind the cache: removeEdge app -> replica, then
+// addEdge cache -> replica with `classes: ["read"]`. The cache then splits
+// its read misses between the database and the replica. All three
+// operations are applied as one list, all or nothing, and the graph rule
+// that every node routes every class is checked only at the end.
+//
+// The retry policy moves the same way as for the database: cache -> replica
+// gets the retries of the old app -> replica edge. The retries IN FLIGHT on
+// app -> replica cannot move with it, because no operation moves an edge:
+// removeEdge drops them, step.ts counts them as failed requests in that tick
+// (simulation/operations.ts, Conservation), and a note event says how many
+// (simulation/changes.ts). They are non-zero only if the edge has retries and
+// the replica failed requests in the tick before; a healthy replica fails
+// only a tiny share (random timeouts). In Growing pains app -> db has no
+// retries, so app -> replica has none and nothing is lost.
 
 import { appServer } from "../components/appServer.ts";
 import { cache } from "../components/cache.ts";
 import { database } from "../components/database.ts";
-import type { SimState } from "../simulation/state.ts";
+import { readReplica } from "../components/readReplica.ts";
+import { carries } from "../scenario/edgeClasses.ts";
+import type { Operation } from "../scenario/operation.ts";
+import type { NodeState, SimState } from "../simulation/state.ts";
 import { firstNodeOfType, unusedNodeId } from "./targets.ts";
 import type { Choice } from "./types.ts";
 
@@ -30,6 +51,13 @@ function targets(state: SimState) {
   if (app === undefined || db === undefined) return undefined;
   const connected = state.edges.some((e) => e.from === app.id && e.to === db.id);
   return connected ? { app, db } : undefined;
+}
+
+/** The app's reads-only edge to the first read replica, if it has one. */
+function readsOnlyEdgeToReplica(state: SimState, app: NodeState) {
+  const replica = firstNodeOfType(state, readReplica.type);
+  if (replica === undefined) return undefined;
+  return state.edges.find((e) => e.from === app.id && e.to === replica.id && carries(e, "read") && !carries(e, "write"));
 }
 
 export const addCache: Choice = {
@@ -47,7 +75,17 @@ export const addCache: Choice = {
     if (found === undefined) return [];
     const { app, db } = found;
     const id = unusedNodeId(state, "cache");
-    return [{ op: "insertNode", node: { id, type: cache.type, config: { startWarm: false } }, from: app.id, to: db.id }];
+    const operations: Operation[] = [
+      { op: "insertNode", node: { id, type: cache.type, config: { startWarm: false } }, from: app.id, to: db.id },
+    ];
+    const replicaEdge = readsOnlyEdgeToReplica(state, app);
+    if (replicaEdge !== undefined) {
+      operations.push(
+        { op: "removeEdge", from: app.id, to: replicaEdge.to },
+        { op: "addEdge", from: id, to: replicaEdge.to, retries: replicaEdge.retries, classes: ["read"] },
+      );
+    }
+    return operations;
   },
 
   notes: [
