@@ -1,0 +1,24 @@
+# ADR 0005: UI state and playback
+
+- **Status:** Accepted
+- **Date:** 2026-12-27
+
+## Context
+
+Step 2 plays a scenario in the browser: the user presses play and watches the diagram and graphs change. The UI talks to the engine only through `handle(engine, command) → { engine, events }` (ADR 0003). Something has to hold the engine state between commands, keep the metrics history the graphs draw, run a timer while playing and turn engine errors into something the page can show.
+
+## Decision
+
+1. **The engine runs on the main thread.** One tick takes well under a millisecond for the built-in scenarios, so a Web Worker would add messaging and build setup for no visible gain. `handle` is pure and never throws, so it can move into a worker later without changing the UI (ADR 0003). We move it when stepping is slow enough to notice.
+2. **A plain reducer, no state library.** `src/ui/playback/reducer.ts` is a pure function `playbackReducer(state, action)` with no React and no timers, so it is tested on its own with the real scenarios. The actions are `load`, `tick`, `choose`, `play`, `pause`, `setSpeed` and `reset`. A decision never moves time: `choose` only appends the choice to `pendingActions`, and the next `tick` sends that list as the `step` command's `actions` and clears it. So a choice takes effect at the start of the next tick: on the next timer firing while playing, or on the next manual step while paused. The reason is the engine's API: actions can only be applied inside a `step` (on its first tick), so a choice that called the engine at once would advance a tick while paused, and fire an extra step outside the timer's rhythm while playing. If the step fails with an engine error, the pending choices are kept for the next attempt; `choose` ignores anything the `step` command would refuse (an empty id, more than `MAX_ACTIONS_PER_STEP` pending), so a kept choice can never block later steps. An unknown or unoffered choice is not an error: it comes back as a `rejected` event in the log. Load and reset clear the pending list, and `choose` is ignored when idle or finished. React's `useReducer` is enough for one page; Redux or Zustand would add a dependency and concepts with nothing to gain.
+3. **The UI holds the engine state.** The reducer keeps the `EngineState` returned by `handle` and passes it back with the next command. It never edits it. Alongside it, the reducer keeps what the views need: the scenario summary, the current `SimState`, the choices, the pending choices, the status (`idle`, `ready`, `playing`, `paused`, `finished`), the speed and the last error.
+4. **Errors are shown, not thrown.** An `error` event sets `error` and leaves the rest of the state as it was (the engine itself comes back unchanged). The one exception is that playback pauses, so the timer does not repeat a failing command three times a second. The next successful command clears the error.
+5. **The history lives in the UI.** Every `TickMetrics` is appended to `history` for the graphs, and every tick event becomes a `{ tick, kind, text }` entry in the event log. The engine stays stateless about the past. The history is bounded: the scenario schema caps a run at `MAX_DURATION_TICKS` (3,600 ticks, one simulated hour; the built-in scenarios use 300 and 600), and the engine caps graph sizes, so the size of each entry is bounded too (`src/engine/scenario/limits.ts`). Loading a scenario or resetting clears both. Once the run is finished, ticks are ignored until reset.
+6. **Playback rate and speeds.** At 1× the UI runs `ASSUMED_TICKS_PER_SECOND` (3) ticks per second, the rate the "something goes wrong within about 60 seconds" goal is measured against. The speeds are 1×, 2×, 4× and 8×. The timer interval is fixed at 333 ms; at speed *n*, each firing advances *n* ticks in one `step` command. We chose this over a shorter interval because it is simpler to explain: the screen refreshes at the same rate at every speed, React renders at most three times a second, and the browser's timer resolution never matters. 8× gets through the longest scenario (600 ticks) in 25 seconds.
+7. **The timer lives in `usePlayback`.** A `useEffect` keyed on status and speed starts a `setInterval` only while playing. Its cleanup clears the timer on pause, when the run finishes, when the speed changes and on unmount. Under React StrictMode the effect runs, is cleaned up and runs again, which leaves one timer. Tests replace the timer with Vitest's fake timers.
+
+## Consequences
+
+- The playback logic is pure and tested without a DOM; only the timer needs fake timers.
+- At high speeds the graphs move in jumps of up to 8 ticks. That is acceptable for watching a trend, and single-stepping by hand is there for a closer look.
+- If stepping ever becomes slow (larger graphs, per-request simulation), the reducer's `handle` call becomes a message to a worker, and the reducer applies the events when they come back.

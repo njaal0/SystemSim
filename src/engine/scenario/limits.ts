@@ -19,7 +19,10 @@
 //   per tick;
 // - the load (MAX_USERS, MAX_REQUESTS_PER_USER_PER_SECOND), so the offered
 //   rate stays a finite, reasonable number instead of overflowing to
-//   Infinity.
+//   Infinity;
+// - the length of the run (MAX_DURATION_TICKS), because the UI keeps one
+//   metrics entry per tick for the graphs (ADR 0005), so the run length
+//   bounds that history.
 //
 // The scenario schema enforces these at load time (also on the graph after
 // each incident), and the simulation core enforces them for operations at
@@ -66,6 +69,14 @@ export const MAX_SERVERS = 1024;
 export const MAX_USERS = 1e8;
 /** The most requests one user may send per second. */
 export const MAX_REQUESTS_PER_USER_PER_SECOND = 1000;
+/**
+ * The most ticks a run may have (`timeline.durationTicks`): one simulated
+ * hour at one tick per second. The shipped scenarios use 300 and 600. The UI
+ * keeps every tick's metrics (ADR 0005), so this bounds that history.
+ * Incident ticks and spikes must lie within the timeline, so they are bounded
+ * by it too.
+ */
+export const MAX_DURATION_TICKS = 3600;
 
 /** What the route count needs from an edge. A missing `retries` means 0. */
 export interface RouteEdge {
