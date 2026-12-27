@@ -21,7 +21,7 @@ export type CapacityMetrics = Partial<Pick<NodeMetrics, "servedRps" | "forwarded
 
 /** The capacity line in two forms: short for the node box, a phrase for screen readers. */
 export interface CapacityText {
-  /** E.g. "answers 73%, warm". At most about 21 characters, so it fits in the box. */
+  /** E.g. "answers 73%, warm". At most 21 characters (NODE_TEXT_MAX_CHARS in layout.ts), so it fits in the box. */
   readonly label: string;
   /** E.g. "answers 73% of requests and is warm". */
   readonly description: string;

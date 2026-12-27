@@ -73,7 +73,7 @@ describe("MetricsCharts", () => {
     expect(charts[0]?.data).toEqual(latencyData(history));
   });
 
-  it("starts y scales at 0 with headroom, and caps the error rate at 100%", () => {
+  it("starts y scales at 0 with headroom, at least up to 1, and caps the error rate at 100%", () => {
     render(<MetricsCharts history={shortHistory()} />);
 
     const ranges = createdCharts().map(({ opts }) => opts.scales?.y?.range as uPlot.Range.Function);
@@ -81,6 +81,13 @@ describe("MetricsCharts", () => {
     for (const range of ranges) {
       expect(range(chart, 5, 40, "y")).toEqual([0, 44]);
       expect(range(chart, null as unknown as number, null as unknown as number, "y")).toEqual([0, 1]);
+      expect(range(chart, 0, 0, "y")).toEqual([0, 1]);
+      // Floating-point residue (Cold cache with a read replica reports an
+      // error rate of about 1e-17 %) must not become the whole scale, or the
+      // flat zero line is drawn at the top and every axis label reads "0".
+      expect(range(chart, 0, 1.3e-17, "y")).toEqual([0, 1]);
+      expect(range(chart, 0, 0.5, "y")).toEqual([0, 1]);
+      expect(range(chart, 0, 2, "y")).toEqual([0, 2.2]);
     }
     const errorRange = ranges[1]!;
     expect(errorRange(chart, 0, 100, "y")).toEqual([0, 100]);

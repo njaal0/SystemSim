@@ -3,7 +3,13 @@ import type uPlot from "uplot";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { App } from "./App.tsx";
+import { LATENCY_TARGET_MS } from "../scenarios/index.ts";
+import { formatCount, formatHighestP99, formatMonthlyCost, formatTicksOverTarget } from "./debrief/format.ts";
+import { rankingWordsIn } from "./debrief/rankingWords.ts";
+import { summariseRun, type RunSummary } from "./debrief/summary.ts";
 import { TIMER_INTERVAL_MS } from "./playback/index.ts";
+import { runScenario } from "./testRuns.ts";
+import { ASSUMPTIONS_HASH } from "./view.ts";
 
 // jsdom has no canvas, so uPlot is replaced with a fake that draws nothing
 // but records each chart (the same pattern as the chart tests).
@@ -134,6 +140,10 @@ describe("App", () => {
   beforeEach(() => {
     uPlotMock.constructor.mockClear();
     uPlotMock.instances.length = 0;
+    // Each test starts on the simulator. replaceState fires no hashchange,
+    // so nothing from the previous test reacts to it.
+    window.history.replaceState(null, "", "/");
+    document.title = "SystemSim";
   });
 
   it("keeps the SystemSim heading and the tagline", () => {
@@ -880,6 +890,316 @@ describe("App", () => {
         expect(screen.getByText(ticksRun(until, 300))).toBeDefined();
         expect(isOverloadedNode("db")).toBe(true);
       }
+    });
+  });
+
+  // The run summary at the end of a run, through the page and the real
+  // engine. The expected numbers come from the same runs played headlessly
+  // (testRuns.ts), which step many ticks at once.
+  describe("run summary", () => {
+    beforeEach(() => {
+      vi.useFakeTimers();
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    /** Plays at 8× to the end of the run. */
+    function playToEnd(): void {
+      click("Speed 8×");
+      click("Play");
+      act(() => {
+        vi.advanceTimersByTime(TIMER_INTERVAL_MS * 40);
+      });
+      expect(screen.getByText("Finished — reset to run again")).toBeDefined();
+    }
+
+    /** Steps to tick 30, adds a read replica, and plays to the end. */
+    function playColdCacheWithReplica(): void {
+      click("Step one tick", 30);
+      choose("Add a read replica");
+      playToEnd();
+    }
+
+    function debrief(): HTMLElement {
+      return screen.getByRole("dialog", { name: "Run summary" });
+    }
+
+    function queryDebrief(): HTMLElement | null {
+      return screen.queryByRole("dialog", { name: "Run summary" });
+    }
+
+    /** The values in one table row, without its label. */
+    function row(label: string): string[] {
+      const header = within(debrief()).getByRole("rowheader", { name: label });
+      return [...(header.parentElement?.querySelectorAll("td") ?? [])].map((cell) => cell.textContent);
+    }
+
+    function values(summary: RunSummary): string[] {
+      return [
+        formatCount(summary.failedRequests),
+        formatTicksOverTarget(summary),
+        formatHighestP99(summary),
+        formatMonthlyCost(summary),
+      ];
+    }
+
+    const ROW_LABELS = [
+      "Failed requests",
+      "Ticks over the 500 ms target",
+      "Highest p99 latency",
+      "Final monthly cost (illustrative)",
+    ];
+
+    it("opens by itself at the end of a run, with the run next to no choices and the choice's notes", () => {
+      render(<App />);
+      playColdCacheWithReplica();
+
+      const yours = summariseRun(
+        runScenario("cold-cache", 300, [{ type: "choose", choiceId: "addReadReplica" }], 30).history,
+        LATENCY_TARGET_MS,
+      );
+      const noChoices = summariseRun(runScenario("cold-cache", 300).history, LATENCY_TARGET_MS);
+
+      expect(within(debrief()).getAllByRole("columnheader").map((cell) => cell.textContent)).toEqual([
+        "Your run",
+        "No choices",
+      ]);
+      const yourValues = values(yours);
+      const noChoiceValues = values(noChoices);
+      ROW_LABELS.forEach((label, index) => {
+        expect(row(label)).toEqual([yourValues[index], noChoiceValues[index]]);
+      });
+
+      const choices = within(debrief()).getByRole("list", { name: "Choices you made" });
+      expect(within(choices).getByText("Tick 30: Add a read replica")).toBeDefined();
+      expect(within(choices).getByText(/runs slightly behind the database/)).toBeDefined();
+      expect(document.activeElement).toBe(within(debrief()).getByRole("button", { name: "Close" }));
+      expect(rankingWordsIn(debrief().textContent)).toEqual([]);
+    });
+
+    it("closes to Show run summary, which reopens it; Escape closes it too", () => {
+      render(<App />);
+      playColdCacheWithReplica();
+
+      fireEvent.click(within(debrief()).getByRole("button", { name: "Close" }));
+      expect(queryDebrief()).toBeNull();
+      expect(document.activeElement).toBe(button("Show run summary"));
+
+      click("Show run summary");
+      expect(within(debrief()).getByText("Tick 30: Add a read replica")).toBeDefined();
+
+      fireEvent.keyDown(within(debrief()).getByRole("button", { name: "Close" }), { key: "Escape" });
+      expect(queryDebrief()).toBeNull();
+      expect(document.activeElement).toBe(button("Show run summary"));
+    });
+
+    it("reset closes and clears it, and the next run's summary starts afresh", () => {
+      render(<App />);
+      playColdCacheWithReplica();
+      fireEvent.click(within(debrief()).getByRole("button", { name: "Close" }));
+
+      click("Reset");
+
+      expect(queryDebrief()).toBeNull();
+      expect(screen.queryByRole("button", { name: "Show run summary" })).toBeNull();
+
+      playToEnd();
+      expect(within(debrief()).getByText(/You made no choices/)).toBeDefined();
+      expect(within(debrief()).getAllByRole("columnheader").map((cell) => cell.textContent)).toEqual(["Your run"]);
+      expect(within(debrief()).queryByText(/Add a read replica/)).toBeNull();
+      expect(rankingWordsIn(debrief().textContent)).toEqual([]);
+    });
+
+    it("loading another scenario closes and clears it", () => {
+      render(<App />);
+      playToEnd();
+      fireEvent.click(within(debrief()).getByRole("button", { name: "Close" }));
+
+      click("Growing pains");
+
+      expect(queryDebrief()).toBeNull();
+      expect(screen.queryByRole("button", { name: "Show run summary" })).toBeNull();
+    });
+
+    it("in Growing pains, says the counts cover the 600 seconds run, not the 6 months they stand for", () => {
+      render(<App />);
+      click("Growing pains");
+      click("Speed 8×");
+      click("Play");
+      act(() => {
+        vi.advanceTimersByTime(TIMER_INTERVAL_MS * 80);
+      });
+
+      expect(within(debrief()).getByText(/^Failed requests are/).textContent).toMatch(
+        /the 600 ticks stand for about 6 months.*count what happened in those 600 seconds/,
+      );
+    });
+
+    it("is not there before the run has finished", () => {
+      render(<App />);
+      click("Step one tick", 10);
+
+      expect(queryDebrief()).toBeNull();
+      expect(screen.queryByRole("button", { name: "Show run summary" })).toBeNull();
+    });
+  });
+
+  // The assumptions page replaces the simulator while the hash is
+  // #assumptions. jsdom follows the links' hrefs and fires "hashchange" on a
+  // timer of its own, so these tests wait for the page with findBy, on real
+  // timers.
+  describe("assumptions page", () => {
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    function headerLink(): HTMLElement {
+      return within(screen.getByRole("navigation", { name: "About" })).getByRole("link", { name: "Assumptions" });
+    }
+
+    function introLink(): HTMLElement {
+      return within(screen.getByRole("region", { name: /^About / })).getByRole("link", {
+        name: "What the model leaves out",
+      });
+    }
+
+    async function followTo(link: HTMLElement): Promise<HTMLElement> {
+      fireEvent.click(link);
+      return screen.findByRole("heading", { level: 2, name: "Assumptions and limits" });
+    }
+
+    async function goBack(): Promise<void> {
+      const [back] = screen.getAllByRole("link", { name: "Back to the simulator" });
+      if (back === undefined) throw new Error("no back link");
+      fireEvent.click(back);
+      await screen.findByRole("heading", { level: 2, name: "Architecture" });
+    }
+
+    it("opens from the header link in place of the simulator, with its heading focused and its own title", async () => {
+      render(<App />);
+
+      const heading = await followTo(headerLink());
+
+      expect(window.location.hash).toBe("#assumptions");
+      expect(document.activeElement).toBe(heading);
+      expect(document.title).toBe("Assumptions · SystemSim");
+      expect(headerLink().getAttribute("aria-current")).toBe("page");
+      expect(screen.queryByRole("img", { name: "Architecture diagram" })).toBeNull();
+      expect(screen.getByRole("heading", { level: 3, name: "What the numbers are" })).toBeDefined();
+      expect(screen.getByText("Work for a request that timed out is free")).toBeDefined();
+    });
+
+    it("back to the simulator keeps the run's tick count and choices, and focus returns to the header link", async () => {
+      render(<App />);
+      click("Step one tick", 7);
+      choose("Add a read replica");
+      click("Step one tick");
+
+      await followTo(headerLink());
+      await goBack();
+
+      expect(screen.getByText(ticksRun(8, 300))).toBeDefined();
+      expect(choiceList("Choices made")).toEqual(["Tick 7: Add a read replica"]);
+      expect(hasDiagramNode("replica")).toBe(true);
+      expect(document.activeElement).toBe(headerLink());
+      expect(document.title).toBe("SystemSim");
+      expect(headerLink().getAttribute("aria-current")).toBeNull();
+    });
+
+    it("opens from the scenario intro's accuracy line, and focus returns to that link", async () => {
+      render(<App />);
+      click("Growing pains");
+
+      await followTo(introLink());
+      await goBack();
+
+      expect(screen.getByRole("heading", { level: 2, name: "About Growing pains" })).toBeDefined();
+      expect(document.activeElement).toBe(introLink());
+    });
+
+    it("pauses a playing run when it opens", async () => {
+      vi.useFakeTimers();
+      render(<App />);
+      click("Play");
+      act(() => {
+        vi.advanceTimersByTime(TIMER_INTERVAL_MS * 3);
+      });
+      expect(screen.getByText(ticksRun(3, 300))).toBeDefined();
+      vi.useRealTimers();
+
+      await followTo(headerLink());
+      await goBack();
+
+      expect(screen.getByText(ticksRun(3, 300))).toBeDefined();
+      expect(button("Play")).toBeDefined();
+      expect(screen.queryByRole("button", { name: "Pause" })).toBeNull();
+    });
+
+    it("the run summary's link closes the dialog, opens the page, and back returns focus to Show run summary", async () => {
+      vi.useFakeTimers();
+      render(<App />);
+      click("Step one tick", 30);
+      choose("Add a read replica");
+      click("Speed 8×");
+      click("Play");
+      act(() => {
+        vi.advanceTimersByTime(TIMER_INTERVAL_MS * 40);
+      });
+      vi.useRealTimers();
+      const dialog = screen.getByRole("dialog", { name: "Run summary" });
+
+      await followTo(within(dialog).getByRole("link", { name: "What the model leaves out" }));
+
+      expect(screen.queryByRole("dialog")).toBeNull();
+      await goBack();
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(screen.getByText(ticksRun(300, 300))).toBeDefined();
+      expect(document.activeElement).toBe(button("Show run summary"));
+    });
+
+    // The browser's back and forward buttons change the hash without the
+    // dialog's close event, which is what setting the hash here does too.
+    it("a hash change while the run summary is open closes it, so coming back does not reopen it", async () => {
+      vi.useFakeTimers();
+      render(<App />);
+      click("Speed 8×");
+      click("Play");
+      act(() => {
+        vi.advanceTimersByTime(TIMER_INTERVAL_MS * 40);
+      });
+      vi.useRealTimers();
+      expect(screen.getByRole("dialog", { name: "Run summary" })).toBeDefined();
+
+      window.location.hash = ASSUMPTIONS_HASH;
+      await screen.findByRole("heading", { level: 2, name: "Assumptions and limits" });
+      window.location.hash = "";
+      await screen.findByRole("heading", { level: 2, name: "Architecture" });
+
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(document.activeElement).toBe(headerLink());
+      click("Show run summary");
+      expect(screen.getByRole("dialog", { name: "Run summary" })).toBeDefined();
+    });
+
+    it("restores the title the document started with, not a fixed one", async () => {
+      document.title = "Starting title";
+      render(<App />);
+
+      await followTo(headerLink());
+      expect(document.title).toBe("Assumptions · SystemSim");
+      await goBack();
+
+      expect(document.title).toBe("Starting title");
+    });
+
+    it("shows the simulator for an empty hash, and the page for #assumptions on load", async () => {
+      window.history.replaceState(null, "", "/#assumptions");
+      render(<App />);
+      expect(screen.getByRole("heading", { level: 2, name: "Assumptions and limits" })).toBeDefined();
+
+      window.location.hash = "";
+      expect(await screen.findByRole("heading", { level: 2, name: "Architecture" })).toBeDefined();
     });
   });
 });

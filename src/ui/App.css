@@ -1,34 +1,38 @@
-/* App shell layout. Neutral and readable on white.
-   Phones (below 768 px): one column, every panel stacked in the order
-   picker, intro, controls, diagram, choices, events, metrics, so the diagram
-   is right below the controls that drive it. The DOM follows the same order,
-   so reading and tab order match what is shown.
-   Desktop (three equal tracks): the picker beside the scenario intro, the
-   playback controls beside the choices, the diagram beside the event log,
-   then the graphs at full width. The narrow third holds the picker, the
-   controls and the event log; the wide two thirds hold the intro, the
-   choices and the diagram.
+/* App shell layout. Clean and light: white panels on a very light page, one
+   accent colour. Every value comes from the design tokens in tokens.css.
+   Below 1024 px (phones and tablets): one column, every panel stacked in the
+   order picker, intro, controls, diagram, choices, events, metrics, so the
+   diagram is right below the controls that drive it. The DOM follows the
+   same order, so reading and tab order match what is shown. From 768 px the
+   page and panels get more padding and the choice cards sit side by side.
+   One column, not two, up to 1023 px: three columns there leave the event
+   log a strip too narrow to read and wrap the speed control, and two columns
+   would squeeze the log and the controls in the same way. In one column
+   every panel gets the full width, and panels that grow (choices, events)
+   are below the diagram, so they never push it down.
+   Desktop (from 1024 px, three equal tracks): the picker beside the scenario
+   intro; the playback controls with the event log below them, beside the
+   choices; then the diagram and the graphs, each at full width. The narrow
+   third holds the picker, the controls and the event log; the wide two
+   thirds hold the intro and the choices. On desktop the diagram is shown
+   after the choices, while the DOM keeps it after the controls, so the
+   reading and focus order follow the DOM and match the phone order.
+   The diagram has a row of its own because it needs the width: with four
+   columns of nodes it is drawn at no less than 925 px (MIN_SCALE in
+   ArchitectureDiagram.tsx), more than two thirds of a 1280 px page, so it
+   would scroll there. The event log goes under the controls, beside the
+   taller choices panel, where that column would otherwise be empty, and it
+   sits next to the choices it records. That leaves the graphs the full
+   width, instead of two thirds beside a mostly empty event log.
+   On desktop the diagram must not move down while the visitor watches it,
+   so the row above it has a fixed height: the event log panel has a fixed
+   height and scrolls inside, and the choices panel adds no height of its
+   own (contain: size). It fills the height of the controls and the log, and
+   scrolls inside if it ever needs more; its list of choices made scrolls
+   after a few entries, so that is rare.
    Grid tracks use minmax(0, 1fr) and grid children min-width: 0, so wide
    content (the diagram's SVG, chart canvases) scrolls or shrinks inside its
    own panel instead of widening the page. */
-
-:root {
-  --colour-text: #1a1a1a;
-  --colour-muted: #555;
-  --colour-background: #fff;
-  --colour-panel: #f7f7f8;
-  --colour-border: #d4d4d8;
-  --colour-accent: #1f5fa8;
-  --colour-accent-text: #fff;
-  --colour-error: #a4161a;
-  --colour-error-background: #fdecec;
-  --colour-incident: #a0457a;
-  --colour-choice: #007a5a;
-  --colour-rejected: #8a5a00;
-  --space: 1rem;
-  --radius: 6px;
-  --font-system: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-}
 
 *,
 *::before,
@@ -38,10 +42,12 @@
 
 body {
   margin: 0;
-  font-family: var(--font-system);
+  font-family: var(--font-sans);
+  font-size: var(--font-size-base);
   line-height: 1.5;
   color: var(--colour-text);
   background: var(--colour-background);
+  -webkit-font-smoothing: antialiased;
 }
 
 .visually-hidden {
@@ -59,7 +65,13 @@ body {
 .app {
   max-width: 1280px;
   margin: 0 auto;
-  padding: var(--space);
+  padding: var(--space-4);
+}
+
+/* Links and buttons share one focus ring. */
+.app :focus-visible {
+  outline: 2px solid var(--colour-accent);
+  outline-offset: 2px;
 }
 
 /* Header */
@@ -67,28 +79,55 @@ body {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 0.25rem var(--space);
-  margin-bottom: var(--space);
+  gap: var(--space-1) var(--space-4);
+  margin-bottom: var(--space-5);
+  padding-bottom: var(--space-4);
+  border-bottom: 1px solid var(--colour-border);
 }
 
 .app__title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
   margin: 0;
-  font-size: 1.75rem;
+  font-size: var(--font-size-lg);
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+/* A small accent mark before the title. Decorative: the content is empty, so
+   the heading's text stays "SystemSim". */
+.app__title::before {
+  content: "";
+  width: 0.625em;
+  height: 0.625em;
+  background: var(--colour-accent);
+  border-radius: 3px;
 }
 
 .app__tagline {
   flex: 1 1 16rem;
   margin: 0;
-  color: var(--colour-muted);
+  color: var(--colour-text-muted);
 }
 
 .app__links {
   display: flex;
-  gap: var(--space);
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-4);
+  font-size: var(--font-size-sm);
+  font-weight: 500;
 }
 
 .app__links a {
   color: var(--colour-accent);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.2em;
+  border-radius: 2px;
+}
+
+.app__links a:hover {
+  color: var(--colour-accent-hover);
 }
 
 /* Grid */
@@ -103,7 +142,7 @@ body {
     "choices"
     "events"
     "metrics";
-  gap: var(--space);
+  gap: var(--space-4);
 }
 
 .app__main > * {
@@ -140,67 +179,134 @@ body {
 }
 
 @media (min-width: 768px) {
+  .app {
+    padding: var(--space-5) var(--space-6) var(--space-6);
+  }
+
+  .app__main {
+    gap: var(--space-5);
+  }
+}
+
+@media (min-width: 1024px) {
   .app__main {
     grid-template-columns: repeat(3, minmax(0, 1fr));
     grid-template-areas:
       "picker intro intro"
       "controls choices choices"
-      "diagram diagram events"
+      "events choices choices"
+      "diagram diagram diagram"
       "metrics metrics metrics";
+  }
+
+  /* A fixed height, whatever the number of events: the log scrolls inside. */
+  .app__events {
+    display: flex;
+    flex-direction: column;
+    height: 32rem;
+  }
+
+  .app__events .event-log {
+    flex: 1 1 auto;
+    min-height: 0;
+    max-height: none;
+  }
+
+  /* No height of its own: it stretches to the controls and the log beside it. */
+  .app__choices {
+    contain: size;
+    overflow-y: auto;
+  }
+
+  /* About five entries, then it scrolls inside. */
+  .choices__list--made {
+    max-height: 7.5rem;
+    overflow-y: auto;
   }
 }
 
 /* Panels */
 .app__panel {
-  padding: var(--space);
-  background: var(--colour-panel);
+  padding: var(--space-4);
+  background: var(--colour-surface);
   border: 1px solid var(--colour-border);
   border-radius: var(--radius);
+  box-shadow: var(--shadow-panel);
+}
+
+@media (min-width: 768px) {
+  .app__panel {
+    padding: var(--space-5);
+  }
 }
 
 .app__panel h2 {
-  margin: 0 0 0.5rem;
-  font-size: 1.125rem;
+  margin: 0 0 var(--space-3);
+  font-size: var(--font-size-md);
+  font-weight: 600;
+  line-height: 1.3;
 }
 
-/* Buttons */
+/* Buttons. Secondary by default; .button--primary for the main action;
+   aria-pressed for a selected option. Soft-disabled buttons (aria-disabled,
+   see softDisabled.ts) stay focusable, so they keep the focus ring. */
 .app button {
+  min-height: 2.25rem;
+  padding: var(--space-2) var(--space-3);
   font: inherit;
-  padding: 0.375rem 0.75rem;
+  font-size: var(--font-size-sm);
+  font-weight: 500;
+  line-height: 1.25;
   color: var(--colour-text);
-  background: var(--colour-background);
+  background: var(--colour-surface);
   border: 1px solid var(--colour-border);
-  border-radius: var(--radius);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-sm);
   cursor: pointer;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease;
 }
 
 .app button:hover:not(:disabled):not([aria-disabled="true"]) {
-  border-color: var(--colour-accent);
+  background: var(--colour-surface-subtle);
+  border-color: var(--colour-border-strong);
 }
 
-.app button:focus-visible {
-  outline: 2px solid var(--colour-accent);
-  outline-offset: 2px;
-}
-
-.app button:disabled,
-.app button[aria-disabled="true"] {
-  color: var(--colour-muted);
-  cursor: not-allowed;
-  opacity: 0.6;
-}
-
-.app button[aria-pressed="true"] {
+.app .button--primary {
   color: var(--colour-accent-text);
   background: var(--colour-accent);
   border-color: var(--colour-accent);
+}
+
+.app .button--primary:hover:not(:disabled):not([aria-disabled="true"]) {
+  background: var(--colour-accent-hover);
+  border-color: var(--colour-accent-hover);
+}
+
+.app button[aria-pressed="true"],
+.app button[aria-pressed="true"]:hover:not(:disabled):not([aria-disabled="true"]) {
+  color: var(--colour-accent-text);
+  background: var(--colour-accent);
+  border-color: var(--colour-accent);
+}
+
+/* Soft-disabled: muted text on a flat grey, no shadow. Not faded with
+   opacity, so the label keeps its contrast. */
+.app button:disabled,
+.app button[aria-disabled="true"] {
+  color: var(--colour-text-muted);
+  background: var(--colour-surface-subtle);
+  border-color: var(--colour-border);
+  box-shadow: none;
+  cursor: not-allowed;
 }
 
 /* Scenario picker */
 .picker {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: var(--space);
+  gap: var(--space-4);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -215,28 +321,61 @@ body {
 }
 
 .picker__summary {
-  margin: 0.25rem 0 0;
-  font-size: 0.9375rem;
-  color: var(--colour-muted);
+  margin: var(--space-1) 0 0;
+  font-size: var(--font-size-sm);
+  color: var(--colour-text-muted);
 }
 
 /* Controls */
 .controls {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.5rem var(--space);
+  gap: var(--space-3) var(--space-4);
 }
 
 .controls__group {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.5rem;
+  gap: var(--space-2);
+}
+
+/* The speeds as one segmented control, always on one row, so the first and
+   last segments keep their rounded outer corners. */
+.controls__group--speed {
+  flex-wrap: nowrap;
+  gap: 0;
+}
+
+.app .controls__speed {
+  min-width: 2.75rem;
+  border-radius: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.app .controls__speed + .controls__speed {
+  margin-left: -1px;
+}
+
+.app .controls__speed:first-child {
+  border-radius: var(--radius-sm) 0 0 var(--radius-sm);
+}
+
+.app .controls__speed:last-child {
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+}
+
+/* Keeps the selected and focused segment's border and ring above its neighbours. */
+.app .controls__speed[aria-pressed="true"],
+.app .controls__speed:focus-visible {
+  position: relative;
+  z-index: 1;
 }
 
 .controls__status,
 .controls__finished,
 .controls__error {
-  margin: 0.5rem 0 0;
+  margin: var(--space-3) 0 0;
+  font-size: var(--font-size-sm);
 }
 
 .controls__status {
@@ -244,7 +383,7 @@ body {
 }
 
 .controls__compressed {
-  color: var(--colour-muted);
+  color: var(--colour-text-muted);
 }
 
 .controls__finished {
@@ -256,16 +395,24 @@ body {
   margin: 0;
 }
 
+/* The same red as an overloaded node. */
 .controls__error {
-  padding: 0.5rem;
-  color: var(--colour-error);
-  background: var(--colour-error-background);
-  border: 1px solid var(--colour-error);
-  border-radius: var(--radius);
+  padding: var(--space-2) var(--space-3);
+  color: var(--colour-overloaded);
+  background: var(--colour-overloaded-surface);
+  border: 1px solid var(--colour-overloaded);
+  border-radius: var(--radius-sm);
   overflow-wrap: anywhere;
 }
 
-/* Event log */
+/* Event log. The panel is a size container, so each entry's layout follows
+   the log's own width, not the window's: in a narrow log (phones, the
+   desktop's narrow column) the tick and kind sit on one line with the text
+   below it at the full width; in a wide one all three share a line. */
+.app__events {
+  container: event-log / inline-size;
+}
+
 .event-log {
   max-height: 24rem;
   margin: 0;
@@ -276,16 +423,38 @@ body {
 
 .event-log__entry {
   display: grid;
-  grid-template-columns: auto auto minmax(0, 1fr);
-  gap: 0 0.5rem;
-  padding: 0.25rem 0;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 0 var(--space-2);
+  padding: var(--space-2) 0;
   border-bottom: 1px solid var(--colour-border);
-  font-size: 0.9375rem;
+  font-size: var(--font-size-sm);
+}
+
+.event-log__text {
+  grid-column: 1 / -1;
+}
+
+@container event-log (min-width: 26rem) {
+  .event-log__entry {
+    /* Minimum widths for the tick and kind, so the text column lines up
+       from entry to entry ("Tick 120", "Rejected"). */
+    grid-template-columns: minmax(4.5rem, auto) minmax(4.5rem, auto) minmax(0, 1fr);
+  }
+
+  .event-log__text {
+    grid-column: auto;
+  }
+}
+
+.event-log__entry:last-child {
+  border-bottom: 0;
 }
 
 .event-log__tick {
-  font-variant-numeric: tabular-nums;
-  color: var(--colour-muted);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-xs);
+  line-height: 1.6;
+  color: var(--colour-text-muted);
   white-space: nowrap;
 }
 
@@ -303,7 +472,7 @@ body {
 }
 
 .event-log__entry--rejected .event-log__kind {
-  color: var(--colour-rejected);
+  color: var(--colour-degraded);
 }
 
 .event-log__text {
@@ -312,27 +481,34 @@ body {
 
 .event-log__empty {
   margin: 0;
-  color: var(--colour-muted);
+  font-size: var(--font-size-sm);
+  color: var(--colour-text-muted);
 }
 
 /* Scenario intro */
 .intro__text {
   max-width: 70ch;
-  margin: 0 0 0.5rem;
+  margin: 0 0 var(--space-2);
   overflow-wrap: break-word;
 }
 
 .intro__accuracy {
-  margin-bottom: 0;
-  font-size: 0.9375rem;
-  color: var(--colour-muted);
+  margin: var(--space-3) 0 0;
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--colour-border);
+  font-size: var(--font-size-sm);
+  color: var(--colour-text-muted);
 }
 
-/* Choices */
+.intro__accuracy a {
+  color: var(--colour-accent);
+}
+
+/* Choices: one card per choice. */
 .choices {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 0.75rem var(--space);
+  gap: var(--space-3);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -346,45 +522,279 @@ body {
 
 .choices__item {
   min-width: 0;
+  padding: var(--space-3);
+  background: var(--colour-background);
+  border: 1px solid var(--colour-border);
+  border-radius: var(--radius-sm);
 }
 
-.choices__button {
+.app .choices__button {
   font-weight: 600;
+  color: var(--colour-accent);
+  border-color: var(--colour-accent);
+}
+
+.app .choices__button:hover:not(:disabled):not([aria-disabled="true"]) {
+  color: var(--colour-accent-text);
+  background: var(--colour-accent);
+  border-color: var(--colour-accent);
 }
 
 .choices__description,
 .choices__status {
-  margin: 0.25rem 0 0;
-  font-size: 0.9375rem;
+  margin: var(--space-2) 0 0;
+  font-size: var(--font-size-sm);
   overflow-wrap: break-word;
 }
 
 .choices__description {
-  color: var(--colour-muted);
+  color: var(--colour-text-muted);
 }
 
 .choices__status {
-  font-style: italic;
+  font-weight: 600;
 }
 
 .choices__subheading {
-  margin: 0.75rem 0 0.25rem;
-  font-size: 1rem;
+  margin: var(--space-4) 0 var(--space-1);
+  font-size: var(--font-size-sm);
+  font-weight: 600;
 }
 
 .choices__list {
   margin: 0;
   padding: 0;
   list-style: none;
+  font-size: var(--font-size-sm);
   font-variant-numeric: tabular-nums;
 }
 
 .choices__hint,
 .choices__empty {
-  margin: 0.25rem 0 0;
-  color: var(--colour-muted);
+  margin: var(--space-1) 0 0;
+  font-size: var(--font-size-sm);
+  color: var(--colour-text-muted);
 }
 
 .choices__empty {
   margin: 0;
+}
+
+/* Show run summary: below the finished message, while the run is finished. */
+.app .controls__summary {
+  margin-top: var(--space-2);
+}
+
+/* Run summary (debrief). A modal <dialog>, so it sits above the page and the
+   layout behind it does not move. Both run columns share one neutral style:
+   nothing in the colours or alignment ranks one run above the other. */
+.debrief {
+  width: min(40rem, calc(100% - 2 * var(--space-4)));
+  max-height: calc(100% - 2 * var(--space-4));
+  padding: var(--space-4);
+  overflow-y: auto;
+  color: var(--colour-text);
+  background: var(--colour-surface);
+  border: 1px solid var(--colour-border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-panel);
+}
+
+@media (min-width: 768px) {
+  .debrief {
+    padding: var(--space-5);
+  }
+}
+
+.debrief::backdrop {
+  background: var(--overlay-backdrop);
+}
+
+.debrief__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  margin-bottom: var(--space-3);
+}
+
+.debrief__header h2 {
+  margin: 0;
+  font-size: var(--font-size-md);
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.debrief__intro,
+.debrief__definitions,
+.debrief__empty,
+.debrief__accuracy {
+  margin: 0 0 var(--space-3);
+}
+
+.debrief__definitions,
+.debrief__accuracy {
+  font-size: var(--font-size-sm);
+  color: var(--colour-text-muted);
+}
+
+.debrief__accuracy {
+  margin: var(--space-4) 0 0;
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--colour-border);
+}
+
+.debrief__accuracy a {
+  color: var(--colour-accent);
+}
+
+/* The table scrolls sideways inside the dialog on a very narrow screen. */
+.debrief__table-wrap {
+  margin-bottom: var(--space-3);
+  overflow-x: auto;
+}
+
+.debrief__table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--font-size-sm);
+}
+
+.debrief__table th,
+.debrief__table td {
+  padding: var(--space-2) var(--space-3);
+  text-align: left;
+  border-bottom: 1px solid var(--colour-border);
+}
+
+.debrief__table th[scope="col"] {
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.debrief__table th[scope="row"] {
+  padding-left: 0;
+  font-weight: 500;
+}
+
+.debrief__table td {
+  font-variant-numeric: tabular-nums;
+}
+
+.debrief__subheading {
+  margin: var(--space-4) 0 var(--space-2);
+  font-size: var(--font-size-base);
+  font-weight: 600;
+}
+
+.debrief__choices {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.debrief__choice + .debrief__choice {
+  margin-top: var(--space-3);
+}
+
+.debrief__choice-label {
+  margin: 0;
+  font-weight: 500;
+}
+
+.debrief__notes {
+  margin: var(--space-1) 0 0;
+  padding-left: var(--space-5);
+  font-size: var(--font-size-sm);
+}
+
+/* Assumptions page (#assumptions): shown instead of the simulator. One
+   panel of reading text, kept to a readable line length; on a phone it
+   takes the full width and long words wrap instead of widening the page. */
+.assumptions {
+  max-width: 48rem;
+  padding: var(--space-4);
+  background: var(--colour-surface);
+  border: 1px solid var(--colour-border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-panel);
+  overflow-wrap: break-word;
+}
+
+@media (min-width: 768px) {
+  .assumptions {
+    padding: var(--space-6);
+  }
+}
+
+.assumptions__back {
+  display: inline-block;
+  font-size: var(--font-size-sm);
+  font-weight: 500;
+  color: var(--colour-accent);
+  border-radius: 2px;
+}
+
+.assumptions__back:hover,
+.intro__accuracy a:hover,
+.debrief__accuracy a:hover {
+  color: var(--colour-accent-hover);
+}
+
+.assumptions__title {
+  margin: var(--space-4) 0 var(--space-2);
+  font-size: var(--font-size-lg);
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+/* The heading takes focus when the page opens; a focus ring there would
+   look like a control, and the heading is not one. */
+.assumptions__title:focus {
+  outline: none;
+}
+
+.assumptions__intro {
+  max-width: 70ch;
+  margin: 0 0 var(--space-5);
+  color: var(--colour-text-muted);
+}
+
+.assumptions__section {
+  margin-top: var(--space-5);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--colour-border);
+}
+
+.assumptions__section h3 {
+  margin: 0 0 var(--space-3);
+  font-size: var(--font-size-md);
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.assumptions__list {
+  max-width: 70ch;
+  margin: 0;
+}
+
+.assumptions__entry + .assumptions__entry {
+  margin-top: var(--space-4);
+}
+
+.assumptions__entry dt {
+  font-weight: 600;
+}
+
+.assumptions__entry dd {
+  margin: var(--space-1) 0 0;
+}
+
+.assumptions__source {
+  font-size: var(--font-size-sm);
+  color: var(--colour-text-muted);
+}
+
+.assumptions__back--end {
+  margin-top: var(--space-5);
 }

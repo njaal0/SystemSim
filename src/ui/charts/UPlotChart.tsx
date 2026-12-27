@@ -104,7 +104,7 @@ function markersPlugin(getMarkers: () => readonly ChartMarker[]): uPlot.Plugin {
           if (x < bbox.left || x > bbox.left + bbox.width) continue;
 
           const isIncident = marker.kind === "incident";
-          ctx.strokeStyle = isIncident ? chartColours.purple : chartColours.green;
+          ctx.strokeStyle = isIncident ? chartColours.incident : chartColours.choice;
           ctx.setLineDash((isIncident ? [6, 4] : [2, 3]).map((length) => length * ratio));
           ctx.beginPath();
           ctx.moveTo(x, bbox.top);

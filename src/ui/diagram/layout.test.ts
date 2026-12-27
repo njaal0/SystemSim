@@ -2,7 +2,12 @@ import { describe, expect, it } from "vitest";
 
 import {
   ARC_SPACE,
+  COLUMN_GAP,
+  NODE_CHAR_WIDTH_EM,
+  NODE_FONT_SIZE,
   NODE_HEIGHT,
+  NODE_TEXT_INSET,
+  NODE_TEXT_MAX_CHARS,
   NODE_WIDTH,
   PADDING,
   layoutGraph,
@@ -76,6 +81,17 @@ function expectDistinctPositions(layout: GraphLayout) {
   const spots = new Set(layout.nodes.map((node) => `${node.x},${node.y}`));
   expect(spots.size).toBe(layout.nodes.length);
 }
+
+describe("node size", () => {
+  it("makes a node wide enough for its longest line, with the text inset on both sides", () => {
+    const longestLine = NODE_TEXT_MAX_CHARS * NODE_CHAR_WIDTH_EM * NODE_FONT_SIZE;
+    expect(NODE_WIDTH).toBeGreaterThanOrEqual(2 * NODE_TEXT_INSET + longestLine);
+    expect(NODE_WIDTH - (2 * NODE_TEXT_INSET + longestLine)).toBeLessThan(1);
+    // Pinned so a change to the width is deliberate: it sets the diagram's
+    // minimum width, which App.css's desktop layout is planned around.
+    expect(NODE_WIDTH).toBe(184);
+  });
+});
 
 describe("layoutGraph", () => {
   // lb → app → cache → db, plus a shortcut app → db that skips a column.
@@ -186,6 +202,13 @@ describe("layoutGraph", () => {
     }
     const right = Math.max(...layout.nodes.map((n) => n.x));
     expect(layout.width).toBeGreaterThan(right);
+  });
+
+  it("sizes a four-column graph (Cold cache) at 1,088 units wide", () => {
+    const layout = layoutGraph(nodes, edges, "lb");
+
+    expect(layout.width).toBe(2 * PADDING + 4 * NODE_WIDTH + 3 * COLUMN_GAP);
+    expect(layout.width).toBe(1088);
   });
 
   it("handles an empty graph", () => {

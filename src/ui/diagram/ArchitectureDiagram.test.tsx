@@ -2,6 +2,7 @@ import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
 import type { NodeMetrics, SimState, TickMetrics } from "../../engine";
+import diagramCss from "./ArchitectureDiagram.css?raw";
 import { ArchitectureDiagram } from "./ArchitectureDiagram.tsx";
 import { warmthLabel } from "./capacity.ts";
 import {
@@ -156,9 +157,12 @@ describe("ArchitectureDiagram", () => {
     const { state, metrics } = coldCacheAt(10);
     const { container } = render(<ArchitectureDiagram state={state} metrics={metrics} />);
 
-    const marker = container.querySelector("marker");
-    expect(marker?.getAttribute("markerUnits")).toBe("userSpaceOnUse");
-    expect(marker?.getAttribute("markerWidth")).toBe("10");
+    const markers = container.querySelectorAll("marker");
+    expect(markers.length).toBeGreaterThan(0);
+    for (const marker of markers) {
+      expect(marker.getAttribute("markerUnits")).toBe("userSpaceOnUse");
+      expect(marker.getAttribute("markerWidth")).toBe("10");
+    }
   });
 
   it("shortens long ids, keeps the full id in a tooltip, and writes huge rates compactly", () => {
@@ -228,13 +232,22 @@ describe("ArchitectureDiagram", () => {
     expect(box.querySelector(".diagram-node__capacity")?.textContent).toBe("2 cores");
 
     const toReplica = edgeElement(container, "cache", replica.id);
-    expect(toReplica.classList.contains("diagram-edge--some-classes")).toBe(true);
+    expect(toReplica.classList.contains("diagram-edge--partial")).toBe(true);
     expect(toReplica.querySelector(".diagram-edge__classes")?.textContent).toBe("reads only");
     expect(toReplica.textContent).toMatch(/^reads only[\d,.]+ rps/);
     // The database's edge carries every class, so it says nothing extra.
     const toDb = edgeElement(container, "cache", "db");
-    expect(toDb.classList.contains("diagram-edge--some-classes")).toBe(false);
+    expect(toDb.classList.contains("diagram-edge--partial")).toBe(false);
     expect(toDb.querySelector(".diagram-edge__classes")).toBeNull();
+    // Solid: no dash set on the element either, only the stylesheet may dash.
+    expect(container.querySelector("[stroke-dasharray], [style*='dasharray']")).toBeNull();
+    // Its arrowhead matches its accent stroke.
+    const arrowheadOf = (edge: Element) => {
+      const id = /^url\(#(.+)\)$/.exec(edge.querySelector("path")?.getAttribute("marker-end") ?? "")?.[1] ?? "";
+      return document.getElementById(id)?.querySelector("path");
+    };
+    expect(arrowheadOf(toReplica)?.classList.contains("architecture-diagram__arrowhead--partial")).toBe(true);
+    expect(arrowheadOf(toDb)?.classList.contains("architecture-diagram__arrowhead--partial")).toBe(false);
 
     const descId = screen.getByRole("img", { name: "Architecture diagram" }).getAttribute("aria-describedby") ?? "";
     const description = document.getElementById(descId)?.textContent ?? "";
@@ -310,6 +323,34 @@ describe("ArchitectureDiagram", () => {
     const { container } = render(<ArchitectureDiagram state={renamed} />);
 
     expect(nodeElement(container, "db").textContent).toContain("queue");
+  });
+});
+
+describe("ArchitectureDiagram styles", () => {
+  // Each rule as [selectors, declarations], comments removed.
+  const rules = [...diagramCss.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+)\{([^}]*)\}/g)].map(
+    (match) => [match[1]?.trim() ?? "", match[2] ?? ""] as const,
+  );
+
+  it("dashes only degraded and down nodes, so a dash always means trouble", () => {
+    const dashed = rules.filter(([, declarations]) => declarations.includes("stroke-dasharray"));
+    expect(dashed.map(([selectors]) => selectors)).toEqual([
+      ".diagram-node--degraded .diagram-node__box",
+      ".diagram-node--down .diagram-node__box",
+    ]);
+  });
+
+  it("gives edge labels a halo in the panel's colour, so an edge line under a label does not hide it", () => {
+    const declarations = rules
+      .filter(([selectors]) => selectors === ".diagram-edge text")
+      .map(([, body]) => body)
+      .join(";");
+    const value = (property: string) => new RegExp(`(?:^|;)\\s*${property}\\s*:\\s*([^;]+)`).exec(declarations)?.[1]?.trim();
+
+    expect(value("paint-order")).toBe("stroke");
+    expect(value("stroke")).toBe("var(--colour-surface)");
+    expect(value("stroke-linejoin")).toBe("round");
+    expect(Number.parseFloat(value("stroke-width") ?? "0")).toBeGreaterThanOrEqual(3);
   });
 });
 

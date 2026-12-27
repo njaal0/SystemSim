@@ -10,6 +10,14 @@ const compact = new Intl.NumberFormat("en-US", { notation: "compact", maximumSig
 export const SMALLEST_SHOWN_RATE = 0.05;
 
 /**
+ * Rates below this, in requests per second, are rounding residue and count as
+ * 0: the engine's fluid model can leave values such as 1e-16 where the answer
+ * is zero. The run summary and the graphs use it to decide that nothing
+ * completed (or failed) in a tick.
+ */
+export const NEGLIGIBLE_RPS = 1e-9;
+
+/**
  * A rate as a bare number, so it fits in a box, between two boxes or in a
  * legend: 1234.5 → "1,235", 0.42 → "0.4", 0.01 → "<0.1", 25400 → "25.4K".
  * Negative values (only rounding can make them) show as 0; non-finite as "–".

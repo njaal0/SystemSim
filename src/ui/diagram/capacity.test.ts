@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { cacheAnsweredShare, capacityText, type CapacityMetrics, type CapacityNode, formatShare, warmthLabel } from "./capacity.ts";
+import { NODE_TEXT_MAX_CHARS } from "./layout.ts";
 
 /** The short form of the capacity line, as the node box shows it. */
 function labelOf(node: CapacityNode, metrics?: CapacityMetrics): string | undefined {
@@ -119,12 +120,13 @@ describe("capacityText", () => {
     expect(capacityText({ type: "appServer", config: { servers: 4 }, state: {} })?.description).toBe("4 servers");
   });
 
-  it("keeps the longest realistic cache lines short enough for the 160-unit box", () => {
-    // jsdom cannot measure text. system-ui at 13 px is about 7 units per
-    // character, and the text starts 10 units in, so 21 characters (147
-    // units) is the most that fits. A share or warmth below 1 never shows
-    // as 100%, and a cache answers at most hitRate × warmth of its requests,
-    // so "answers 100%" only comes with "warm".
+  it("keeps the longest realistic cache lines within the character limit the node box is sized for", () => {
+    // jsdom cannot measure text, so the limit is in characters: layout.ts
+    // derives the box width from NODE_TEXT_MAX_CHARS (21), and the browser
+    // tests (e2e/layout.spec.ts) check these labels fit in a real box. A
+    // share or warmth below 1 never shows as 100%, and a cache answers at
+    // most hitRate × warmth of its requests, so "answers 100%" only comes
+    // with "warm".
     const longest = [
       labelOf({ type: "cache", config: { hitRate: 0.9 }, state: { warmth: 0.99 } }, { servedRps: 1, forwardedRps: 0.01 }),
       labelOf({ type: "cache", config: { hitRate: 1 }, state: { warmth: 0.99 } }),
@@ -132,13 +134,13 @@ describe("capacityText", () => {
       labelOf({ type: "cache", config: { hitRate: 1 }, state: { warmth: 1 } }, { servedRps: 1, forwardedRps: 0 }),
     ];
     expect(longest).toEqual(["answers 99%, 99% warm", "answers –, 99% warm", "answers –, cold", "answers 100%, warm"]);
-    for (const label of longest) expect(label?.length ?? 0).toBeLessThanOrEqual(21);
+    for (const label of longest) expect(label?.length ?? 0).toBeLessThanOrEqual(NODE_TEXT_MAX_CHARS);
   });
 
   it("keeps the longest shedding line short enough for the box", () => {
     const longest = labelOf({ type: "loadBalancer", config: { shedReadShare: 1 }, state: {} });
     expect(longest).toBe("sheds 100% of reads");
-    expect(longest?.length ?? 0).toBeLessThanOrEqual(21);
+    expect(longest?.length ?? 0).toBeLessThanOrEqual(NODE_TEXT_MAX_CHARS);
   });
 
   it("shows nothing for a load balancer or an unknown type", () => {

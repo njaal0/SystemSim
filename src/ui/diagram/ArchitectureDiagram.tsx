@@ -18,7 +18,9 @@
 //   attempts plus retries), and its label gives both in requests per second,
 //   e.g. "1,000 rps + 565 retries", from the engine's per-edge metrics.
 // - Request classes: an edge that carries only some classes (a read
-//   replica's) is dashed, and says so above its flow label, e.g. "reads only".
+//   replica's) is drawn in the accent colour, with an arrowhead to match, and
+//   says so above its flow label, e.g. "reads only". It is not dashed,
+//   because dashes mean degraded or down.
 
 import { useId } from "react";
 
@@ -44,6 +46,7 @@ import {
   NODE_FIRST_BASELINE,
   NODE_HEIGHT,
   NODE_LINE_HEIGHT,
+  NODE_TEXT_INSET,
   NODE_WIDTH,
   layoutGraph,
 } from "./layout.ts";
@@ -62,7 +65,6 @@ export interface ArchitectureDiagramProps {
 const RETRIES_LABEL_OFFSET = 26;
 /** How far above an edge's first-attempts label its "reads only" line sits: one line of 13 px text. */
 const CLASSES_LABEL_OFFSET = 16;
-const TEXT_X = 10;
 /** The SVG is never drawn smaller than this share of its natural size, so 13 px text stays at 11 px or more. */
 const MIN_SCALE = 0.85;
 /**
@@ -93,6 +95,7 @@ export function ArchitectureDiagram({ state, metrics }: ArchitectureDiagramProps
   const titleId = `${baseId}-title`;
   const descId = `${baseId}-desc`;
   const arrowId = `${baseId}-arrow`;
+  const partialArrowId = `${baseId}-arrow-partial`;
 
   // Not memoised: the engine returns new node and edge arrays every tick, so
   // a memo would miss every time, and within the engine's size caps the
@@ -145,8 +148,13 @@ export function ArchitectureDiagram({ state, metrics }: ArchitectureDiagramProps
         viewBox={`0 0 ${layout.width} ${layout.height}`}
         width="100%"
         // Never shrink below MIN_SCALE of natural size, so the text stays
-        // legible on a phone; the wrapper scrolls sideways instead.
-        style={{ minWidth: `${Math.round(layout.width * MIN_SCALE)}px` }}
+        // legible on a phone (the wrapper scrolls sideways instead), and never
+        // grow past natural size, so a small graph in the wide desktop row is
+        // not blown up.
+        style={{
+          minWidth: `${Math.round(layout.width * MIN_SCALE)}px`,
+          maxWidth: `${layout.width}px`,
+        }}
       >
         <title id={titleId}>Architecture diagram</title>
         <desc id={descId}>{description}</desc>
@@ -154,18 +162,25 @@ export function ArchitectureDiagram({ state, metrics }: ArchitectureDiagramProps
           {/* A fixed size in SVG units, not scaled by the stroke width, so a
               heavy edge's arrowhead does not cover labels or boxes. Its base
               sits at the path's end and its tip on the target's side. */}
-          <marker
-            id={arrowId}
-            viewBox="0 0 10 10"
-            refX="0"
-            refY="5"
-            markerUnits="userSpaceOnUse"
-            markerWidth={ARROW_LENGTH}
-            markerHeight={ARROW_LENGTH}
-            orient="auto"
-          >
-            <path d="M 0 0 L 10 5 L 0 10 z" className="architecture-diagram__arrowhead" />
-          </marker>
+          {[
+            { id: arrowId, className: "architecture-diagram__arrowhead" },
+            // For edges that carry only some classes, in their accent colour.
+            { id: partialArrowId, className: "architecture-diagram__arrowhead architecture-diagram__arrowhead--partial" },
+          ].map((arrow) => (
+            <marker
+              key={arrow.id}
+              id={arrow.id}
+              viewBox="0 0 10 10"
+              refX="0"
+              refY="5"
+              markerUnits="userSpaceOnUse"
+              markerWidth={ARROW_LENGTH}
+              markerHeight={ARROW_LENGTH}
+              orient="auto"
+            >
+              <path d="M 0 0 L 10 5 L 0 10 z" className={arrow.className} />
+            </marker>
+          ))}
         </defs>
 
         {layout.edges.map((edge) => {
@@ -174,14 +189,14 @@ export function ArchitectureDiagram({ state, metrics }: ArchitectureDiagramProps
           const carries = edgeClasses.get(edgeKey(edge));
           const classes = ["diagram-edge"];
           if (edge.arcs) classes.push("diagram-edge--arc");
-          if (carries !== undefined) classes.push("diagram-edge--some-classes");
+          if (carries !== undefined) classes.push("diagram-edge--partial");
           return (
             <g key={edgeKey(edge)} className={classes.join(" ")} data-from={edge.from} data-to={edge.to}>
               <path
                 d={edge.path}
                 fill="none"
                 strokeWidth={edgeWidth(flow === undefined ? undefined : flow.firstAttemptRps + flow.retryRps)}
-                markerEnd={`url(#${arrowId})`}
+                markerEnd={`url(#${carries === undefined ? arrowId : partialArrowId})`}
               />
               {carries !== undefined && !(edge.arcs && flow !== undefined) && (
                 // Above the flow label; on an arc with a flow, it leads the one-line label instead.
@@ -243,21 +258,21 @@ export function ArchitectureDiagram({ state, metrics }: ArchitectureDiagramProps
             >
               <title>{view.id}</title>
               <rect className="diagram-node__box" width={NODE_WIDTH} height={NODE_HEIGHT} rx={6} />
-              <text x={TEXT_X} y={line(0)} className="diagram-node__type">
+              <text x={NODE_TEXT_INSET} y={line(0)} className="diagram-node__type">
                 {typeLabel(view.type)}
               </text>
-              <text x={TEXT_X} y={line(1)} className="diagram-node__id">
+              <text x={NODE_TEXT_INSET} y={line(1)} className="diagram-node__id">
                 {shortId(view.id)}
               </text>
               {view.capacity !== undefined && (
-                <text x={TEXT_X} y={line(2)} className="diagram-node__capacity">
+                <text x={NODE_TEXT_INSET} y={line(2)} className="diagram-node__capacity">
                   {view.capacity}
                 </text>
               )}
-              <text x={TEXT_X} y={line(3)} className="diagram-node__health">
+              <text x={NODE_TEXT_INSET} y={line(3)} className="diagram-node__health">
                 {healthLabel(view.health)}
               </text>
-              <text x={TEXT_X} y={line(4)} className="diagram-node__load">
+              <text x={NODE_TEXT_INSET} y={line(4)} className="diagram-node__load">
                 {view.utilisation === undefined
                   ? "load: –"
                   : noCapacity
@@ -266,7 +281,7 @@ export function ArchitectureDiagram({ state, metrics }: ArchitectureDiagramProps
                     ? `${formatPercent(view.utilisation)} overloaded`
                     : `${formatPercent(view.utilisation)} busy`}
               </text>
-              <text x={TEXT_X} y={line(5)} className="diagram-node__arrivals">
+              <text x={NODE_TEXT_INSET} y={line(5)} className="diagram-node__arrivals">
                 {view.arrivalsRps === undefined ? "in: –" : `in: ${formatRps(view.arrivalsRps)}`}
               </text>
               {view.utilisation !== undefined && !noCapacity && (

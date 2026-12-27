@@ -9,6 +9,7 @@
 
 import type { TickMetrics } from "../../engine/index.ts";
 import { LATENCY_TARGET_MS } from "../../scenarios/index.ts";
+import { NEGLIGIBLE_RPS } from "../format.ts";
 
 /**
  * `[xs, ...series]`. A null value is a gap: uPlot leaves the line out there.
@@ -32,7 +33,9 @@ function ticks(history: readonly TickMetrics[]): number[] {
  *
  * Latency covers successful requests only (ADR 0004), and the engine reports
  * 0 ms when nothing completed. Drawn as 0, that tick would look like perfect
- * latency at the worst moment, so it becomes a gap (null) instead.
+ * latency at the worst moment, so it becomes a gap (null) instead. A completed
+ * rate below NEGLIGIBLE_RPS is rounding residue and counts as nothing, as in
+ * the run summary.
  *
  * The target is a constant series at LATENCY_TARGET_MS, so p99 can be read
  * against it. The engine caps each node's latency at that node's timeout, and
@@ -42,7 +45,7 @@ function ticks(history: readonly TickMetrics[]): number[] {
  * flat p99 means the system is saturated, not stable.
  */
 export function latencyData(history: readonly TickMetrics[]): ChartData {
-  const completed = (metrics: TickMetrics) => metrics.completedRps > 0;
+  const completed = (metrics: TickMetrics) => metrics.completedRps >= NEGLIGIBLE_RPS;
   return [
     ticks(history),
     history.map((metrics) => (completed(metrics) ? metrics.latency.p50Ms : null)),
@@ -60,7 +63,7 @@ export function latencyData(history: readonly TickMetrics[]): ChartData {
  * becomes a gap (null) instead, the same rule as for latency.
  */
 export function errorRateData(history: readonly TickMetrics[]): ChartData {
-  const finished = (metrics: TickMetrics) => metrics.completedRps + metrics.failedRps > 0;
+  const finished = (metrics: TickMetrics) => metrics.completedRps + metrics.failedRps >= NEGLIGIBLE_RPS;
   return [ticks(history), history.map((metrics) => (finished(metrics) ? metrics.errorRate * 100 : null))];
 }
 

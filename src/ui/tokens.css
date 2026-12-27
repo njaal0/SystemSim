@@ -1,0 +1,54 @@
+/* Design tokens: every colour, space, radius, font size and shadow the UI
+   uses. Other CSS files refer to these and contain no raw colours
+   (tokens.test.ts checks both).
+   The colours mirror src/ui/tokens.ts, the source of truth, which the graphs
+   also read. Change a colour there and here together; the test fails if
+   they differ. */
+
+:root {
+  --colour-background: #f6f8fa;
+  --colour-surface: #ffffff;
+  --colour-surface-subtle: #eef2f6;
+  --colour-border: #d0d7de;
+  --colour-border-strong: #6e7781;
+  --colour-text: #1f2328;
+  --colour-text-muted: #59636e;
+  --colour-accent: #0072b2;
+  --colour-accent-hover: #005a8c;
+  --colour-accent-text: #ffffff;
+  --colour-healthy: #1a7f37;
+  --colour-degraded: #9a6700;
+  --colour-down: #424a53;
+  --colour-down-surface: #e6eaef;
+  --colour-overloaded: #cf222e;
+  --colour-overloaded-surface: #ffebe9;
+  --colour-incident: #a0457a;
+  --colour-choice: #007a5a;
+  --colour-chart-vermillion: #d55e00;
+  --colour-chart-green: #009e73;
+
+  /* Spacing: a 4 px based scale. */
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.5rem;
+  --space-6: 2rem;
+
+  --radius-sm: 6px;
+  --radius: 8px;
+
+  --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+  --font-size-xs: 0.8125rem;
+  --font-size-sm: 0.875rem;
+  --font-size-base: 1rem;
+  --font-size-md: 1.0625rem;
+  --font-size-lg: 1.5rem;
+
+  /* Shadows are a tint of the text colour (#1f2328), not a palette colour. */
+  --shadow-sm: 0 1px 2px rgb(31 35 40 / 6%);
+  --shadow-panel: 0 1px 2px rgb(31 35 40 / 4%), 0 2px 8px rgb(31 35 40 / 4%);
+  /* Behind a modal dialog (the run summary): the same tint, see-through. */
+  --overlay-backdrop: rgb(31 35 40 / 45%);
+}

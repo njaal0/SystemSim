@@ -12,8 +12,8 @@ SystemSim is a browser-based simulator. The user picks a scenario, watches a sys
 
 It is a portfolio project. It shows recruiters and companies what Njål knows about system development, so the code, tests and documentation are judged along with the product.
 
-- **Website and CV visitors** land in the running simulator. The link must be short, stable and readable in print, so it is a subdomain of Njål's website, njaalnordal.no: planned as `systemsim.njaalnordal.no` (ADR 0001).
-- **GitHub visitors** land on the README. It should open with a one-line description, a screenshot or short recording, and the live link.
+- **Website and CV visitors** land in the running simulator. The link must be short, stable and readable in print, so it is a subdomain of Njål's website, njaalnordal.no: `systemsim.njaalnordal.no`, served by GitHub Pages (ADR 0001).
+- **GitHub visitors** land on the README. It opens with a one-line description, a screenshot and the live link, then explains purpose, architecture and trade-offs.
 - **The simulator** links back to the source code and to Njål's website (https://njaalnordal.no).
 
 ## Fixed requirements
@@ -30,23 +30,25 @@ Raise a concern rather than quietly changing these.
 
 - **Njål must be able to explain every important part in an interview.** Prefer readable code over clever code. Record significant decisions as short ADRs in `docs/adr/`.
 - **Keep the architecture simple, with clean boundaries.** Prepare for growth through interfaces, not infrastructure. A project about scaling trade-offs should not be over-engineered itself.
-- **Be honest about accuracy.** Capacities and prices are illustrative unless they have a source. Effects the engine cannot measure honestly (stale data, operational complexity) are shown as written notes, never as invented scores. Known simplifications are listed in ADR 0002 and ADR 0004 and will go on the in-app assumptions page.
+- **Be honest about accuracy.** Capacities and prices are illustrative unless they have a source. Effects the engine cannot measure honestly (stale data, operational complexity) are shown as written notes, never as invented scores. Known simplifications are listed in ADR 0002 and ADR 0004 and on the in-app assumptions page (`#assumptions`). A test checks the page: each simplification in ADR 0002's list needs exactly one entry on the page, and each named consequence in ADR 0004 must be marked as covered or not relevant to visitors.
 - **Wait until there is a real need** for a backend, accounts, Web Workers or WebAssembly, a plugin system, per-request simulation or more repos.
 
 ## Stack
 
-Strict TypeScript, React with Vite, Vitest with Testing Library (UI tests run in jsdom, everything else in Node), ESLint (flat config), zod for runtime validation. SVG for the architecture diagram and uPlot for graphs. Deployed as a static site. The UI is in English. See ADR 0001.
+Strict TypeScript, React with Vite, Vitest with Testing Library (UI tests run in jsdom, everything else in Node), Playwright with Chromium for browser tests and the README screenshots, ESLint (flat config), zod for runtime validation. SVG for the architecture diagram and uPlot for graphs. Plain CSS with one set of design tokens (`src/ui/tokens.css`, colours from `src/ui/tokens.ts`). Deployed as a static site on GitHub Pages. The UI is in English. See ADR 0001.
 
 ```sh
 npm ci
-npm run dev        # Vite dev server
-npm test           # Vitest
-npm run typecheck  # tsc -b over every project
-npm run lint       # ESLint, including the module-boundary rules
+npm run dev          # Vite dev server
+npm test             # Vitest
+npm run e2e          # Playwright browser tests against the production build (first time: npx playwright install chromium)
+npm run screenshots  # README screenshots (docs/screenshots/) and the share image (public/og-image.png); run by hand when the look changes
+npm run typecheck    # tsc -b over every project
+npm run lint         # ESLint, including the module-boundary rules
 npm run build
 ```
 
-CI (`.github/workflows/ci.yml`) runs `npm ci`, typecheck, lint, test and build on every push to any branch and on every pull request.
+CI (`.github/workflows/ci.yml`) runs `npm ci`, typecheck, lint, test and build, and the browser tests in a second job, on every push to any branch and on every pull request. `.github/workflows/deploy.yml` deploys every push to `main` to GitHub Pages.
 
 ## Architecture
 
@@ -54,7 +56,11 @@ CI (`.github/workflows/ci.yml`) runs `npm ci`, typecheck, lint, test and build o
 src/
   engine/     pure TypeScript simulation: no DOM, no React, deterministic
   scenarios/  scenario data (JSON) and their tests
-  ui/         React app: playback, diagram, graphs, page shell
+  ui/         React app: playback, diagram, graphs, run summary, assumptions page, page shell
+tests/        cross-module checks: boundaries, simulation genericity, share metadata in index.html
+e2e/          Playwright browser tests (smoke and layout), black-box through the page
+scripts/      screenshots.ts, run by `npm run screenshots` (its own Playwright config)
+public/       favicon, share image (og-image.png) and CNAME, copied into the build
 ```
 
 **Boundaries (ADR 0003).** `ui → engine`, `ui → scenarios` and `scenarios → engine`, nothing else. Other modules import the engine only through `src/engine/index.ts`. ESLint enforces this, and the engine has its own tsconfig with no DOM lib. `tests/boundaries.test.ts` proves the rules work.
@@ -78,9 +84,12 @@ src/
 
 | Path | Role |
 |---|---|
-| `App.tsx`, `Controls.tsx`, `ScenarioPicker.tsx`, `ScenarioIntro.tsx`, `ChoicesPanel.tsx`, `EventLog.tsx`, `App.css` | The page: header and links, scenario picker and intro, playback controls, the choices panel (queued, pending and made choices), event log (an incident that changed nothing is quoted as such); stacks into one column below 768 px, with the diagram right below the controls |
+| `App.tsx`, `Controls.tsx`, `ScenarioPicker.tsx`, `ScenarioIntro.tsx`, `ChoicesPanel.tsx`, `EventLog.tsx`, `App.css` | The page: header and links, scenario picker and intro, playback controls, the choices panel (queued, pending and made choices), event log (an incident that changed nothing is quoted as such); stacks into one column below 1024 px, with the diagram right below the controls; from 1024 px the row above the diagram has a fixed height, so new events and choices do not move it |
+| `tokens.css`, `tokens.ts` | The design tokens: colours, spacing, type, radii, shadows as CSS custom properties. `tokens.ts` holds the colours, which the canvas graphs read too; `tokens.test.ts` checks that the two match, that other stylesheets use no raw colours and that the text and status pairs meet WCAG AA contrast |
 | `playback/` | A pure reducer over `handle()` and the `usePlayback` hook: a 333 ms timer, 1× = 3 ticks per second, up to 8×. Choices are queued and apply at the start of the next tick |
 | `diagram/` | Layered SVG layout and the architecture diagram: health, load, arrivals, capacity (servers, cores, the share of requests a cache answered and its warmth, load shedding), first attempts plus retries on each edge (`TickMetrics.edges`), and which edges carry reads only |
+| `debrief/` | The run summary when a run finishes: a pure summary of the metrics history, the same scenario with no choices played through `handle` and memoised, and a modal dialog that shows both side by side with the choices' notes, without ranking them |
+| `assumptions/`, `view.ts` | The assumptions page at `#assumptions`: what the numbers are and are not and every known simplification, in plain English (`content.ts`, checked against ADR 0002 and ADR 0004 by `content.test.ts`). `view.ts` switches between it and the simulator on the URL's hash; the run stays in `App`, so going back keeps it |
 | `charts/` | uPlot graphs: latency with the 500 ms target, error rate, throughput including requests waiting to retry, illustrative cost, with incident and choice markers (not for incidents that changed nothing) |
 
 **Extension points.**
@@ -89,12 +98,13 @@ src/
 - *Scenario:* a JSON file in `src/scenarios/` that uses existing components and incidents. It needs no engine change.
 
 **Key documents.**
-- `docs/adr/0001`–`0005`: stack and hosting, the flow-based engine, module boundaries, end-to-end latency, UI state and playback.
+- `docs/adr/0001`–`0005`: stack and hosting, the flow-based engine, module boundaries, end-to-end latency, UI state and playback (including the debrief and the hash-based assumptions page).
 - `docs/design/engine-interfaces.md`: the scenario format, the component contract, operations and the message API, kept in step with the code.
 - `docs/design/step-1-engine-tasks.md`: the step 1 task list and the playback assumption (3 ticks per second).
 - `docs/design/step-2-ui-tasks.md`: the step 2 task list and its done checks.
 - `docs/design/step-3-ui-tasks.md`: the step 3 task list and its done checks.
 - `docs/design/step-4-cold-cache-tasks.md`: the step 4 task list, its decisions and done checks.
+- `docs/design/step-5-launch-tasks.md`: the step 5 task list, its decisions and done checks, and the manual steps for going live (Pages settings and the DNS record).
 
 ## Scenarios
 
@@ -113,7 +123,7 @@ Build order:
 2. **Diagram and graphs:** done. Tasks are in `docs/design/step-2-ui-tasks.md`.
 3. **Growing pains in the UI:** done. Tasks are in `docs/design/step-3-ui-tasks.md`. Scenario intros live in `src/scenarios/index.ts` as UI text, outside the engine's scenario format.
 4. **Cold cache in the UI:** done. Tasks are in `docs/design/step-4-cold-cache-tasks.md`. Edges can carry only some request classes, which a read replica needs; the engine's numbers decide the outcomes: the scenario files were not tuned to favour a choice, and the shedding share (6 in 10) is the smallest measured share that keeps the database below 100%.
-5. A visual design pass to modernise the UI, then debriefs, the assumptions page, README with screenshots, deployment, and share metadata (title, description, preview image). The design pass comes first so the screenshots and the public site show the finished look.
+5. **Design pass and launch:** done. Tasks are in `docs/design/step-5-launch-tasks.md`. Design tokens with a contrast test, Playwright browser tests in CI, the run summary (the visitor's run next to no choices, without ranking), the assumptions page at `#assumptions` (checked against the ADRs), share metadata and a favicon, `npm run screenshots`, the README, and a GitHub Pages deploy workflow.
 6. Side-by-side comparison.
 7. More scenarios: ticket release (sudden spike), retry storm, premature microservices.
 
@@ -128,6 +138,8 @@ Build order:
 - The page has a title, description and preview image for sharing.
 - It is usable on a phone, even if the full experience is designed for desktop.
 
+*Status:* every item is met except the public link, which works once the manual Pages and DNS steps in `docs/design/step-5-launch-tasks.md` ("Going live") are done.
+
 **Engine behaviours the tests cover:**
 1. Latency rises non-linearly as utilisation approaches 100%.
 2. Backlog grows above capacity and drains below it.
@@ -140,10 +152,10 @@ Build order:
 ## Known follow-ups
 
 - **Wasted work and retry storms.** Timed-out work currently costs the server nothing, so retries add load and slow recovery but cannot cause a retry storm. This must be modelled before the retry-storm scenario (ADR 0002). It is also why load shedding looks worse in Cold cache than it often is in real outages.
-- **Assumptions page notes from step 3.** In Growing pains, each tick shows one second of traffic at that point in the growth, but backlogs and cache warm-up carry over between ticks as if they were consecutive seconds. A cache's configured hit rate is a best case: orders invalidate entries, so it answers less (the diagram shows the measured share).
-- **Assumptions page notes from step 4** (all in ADR 0002): a read replica does no work to apply writes and has no lag in the numbers; cache invalidation follows the share of writes, so shedding reads lowers the cache's hit rate on the remaining reads, which real caches would not do; turned-away visitors never come back; a node splits each request class equally over its edges, whatever the capacity behind them (the upgrade and index choices keep a replica matching the database).
+- **Assumptions page.** Every model simplification lives in ADR 0002's list (and ADR 0004's consequences); the in-app page (`src/ui/assumptions/content.ts`) must have an entry for each, which `content.test.ts` checks.
 - **Delayed choices.** Upgrades and other choices take effect instantly. A provisioning delay or failover would be more realistic, and would make upgrading the database less of an instant fix in Cold cache.
-- **UI:** a phone-width diagram scrolls sideways inside its panel; a vertical layout would avoid that. Two arcs over the same columns would overlap (no scenario has one yet). The graphs' dash patterns are not rebuilt if the screen's pixel density changes. A reads-only edge is dashed, which elsewhere means trouble; revisit in the design pass.
+- **UI:** a phone-width diagram scrolls sideways inside its panel; a vertical layout would avoid that. Two arcs over the same columns would overlap (no scenario has one yet). The graphs' dash patterns are not rebuilt if the screen's pixel density changes. With a replica, the labels on the edges to the database and the replica sit tightly between the two sloping lines (a halo keeps them readable; `e2e/layout.spec.ts`). When a run finishes, the diagram moves down once as the finished status line appears.
+- **Floating-point residues.** The engine can report values such as 1e-16 where the answer is exactly zero. The UI handles them: the run summary and the graphs count rates below `NEGLIGIBLE_RPS` (`src/ui/format.ts`) as 0, and the graphs' y scales have a minimum top (`MIN_SCALE_TOP` in `charts/MetricsCharts.tsx`), so a residue sits on the zero line. Snapping them to 0 in the engine would be cleaner.
 - **Revived load is trusted.** `step` re-checks a revived state's graph and ids but not its load pattern or traffic multiplier, so a hand-edited state can still overflow the offered rate. The scenario schema caps both at load.
 - **Removing a node** with a backlog drops those queued requests from the conservation sum. This is documented and pinned by a test.
 
