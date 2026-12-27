@@ -17,11 +17,18 @@ const repoRoot = path.resolve(import.meta.dirname, "..");
 const screenshotsDir = path.join(repoRoot, "docs", "screenshots");
 const publicDir = path.join(repoRoot, "public");
 
-const DESKTOP = { width: 1280, height: 900 };
+const DESKTOP = { width: 1280, height: 800 };
+/** Below 80em the choices sit beside the event log, not in a rail beside the diagram. */
+const NARROW_DESKTOP = { width: 1024, height: 768 };
 const PHONE = { width: 375, height: 812 };
 
 /** Cold cache: the cache crashes at tick 60, so by 75 the database is overloaded. */
 const AFTER_CRASH = 75;
+
+/** The key the page remembers the theme under (index.html's script reads it before the first paint). */
+const THEME_STORAGE_KEY = "systemsim-theme";
+
+type Theme = "dark" | "light";
 
 function architecture(page: Page): Locator {
   return page.getByRole("region", { name: "Architecture" });
@@ -31,6 +38,10 @@ function metrics(page: Page): Locator {
   return page.getByRole("region", { name: "Metrics" });
 }
 
+function statTiles(page: Page): Locator {
+  return page.getByRole("region", { name: "Latest tick" });
+}
+
 /** The contexts newPage opened in the current test, closed after it. */
 const contexts: BrowserContext[] = [];
 
@@ -38,11 +49,27 @@ test.afterEach(async () => {
   await Promise.all(contexts.splice(0).map((context) => context.close()));
 });
 
-/** A page of its own, so the device scale factor can differ per shot. */
-async function newPage(browser: Browser, viewport: { width: number; height: number }, deviceScaleFactor = 1) {
-  const context = await browser.newContext({ viewport, deviceScaleFactor, colorScheme: "light" });
+/**
+ * A page of its own, so the device scale factor and the theme can differ
+ * per shot. Dark is the page's default; for light, the choice is stored
+ * before the page loads, as if the visitor had picked it on an earlier
+ * visit.
+ */
+async function newPage(browser: Browser, viewport: { width: number; height: number }, deviceScaleFactor = 1, theme: Theme = "dark") {
+  const context = await browser.newContext({ viewport, deviceScaleFactor, colorScheme: theme });
   contexts.push(context);
+  if (theme === "light") {
+    await context.addInitScript((key) => {
+      localStorage.setItem(key, "light");
+    }, THEME_STORAGE_KEY);
+  }
   return context.newPage();
+}
+
+/** Opens the simulator and checks that it is in the theme asked for, so a shot never shows the wrong one. */
+async function openApp(page: Page, theme: Theme = "dark"): Promise<void> {
+  await page.goto("/");
+  await expect(page.getByRole("button", { name: "Dark theme" })).toHaveAttribute("aria-pressed", String(theme === "dark"));
 }
 
 /** Moves the mouse away, so no button shows a hover state and no graph shows its cursor. */
@@ -50,49 +77,95 @@ async function settle(page: Page): Promise<void> {
   await page.mouse.move(0, 0);
 }
 
+/** An element's box from the top left of the page, not the window. */
+async function pageBox(locator: Locator): Promise<{ left: number; top: number; right: number; bottom: number }> {
+  return locator.evaluate((el) => {
+    const box = el.getBoundingClientRect();
+    return { left: box.left + window.scrollX, top: box.top + window.scrollY, right: box.right + window.scrollX, bottom: box.bottom + window.scrollY };
+  });
+}
+
 /**
  * Saves the part of the page from the top of `first` to the bottom of
- * `last`, full width, with the page's margin around it. The page is laid out
- * in one column of panels at desktop width, so this crops to the panels that
- * matter without changing the page.
+ * `last`, and from the left of `first` to its right, with `margin` around
+ * it. The margin is less than the gap between panels (12 px), so no edge of
+ * a neighbouring panel shows.
  */
-async function savePanels(page: Page, first: Locator, last: Locator, file: string): Promise<void> {
+async function saveRegion(page: Page, first: Locator, last: Locator, file: string, margin = 8): Promise<void> {
   await settle(page);
-  // Less than the gap between panels, so no edge of a neighbouring panel shows.
-  const margin = 16;
-  const top = await first.evaluate((el) => el.getBoundingClientRect().top + window.scrollY);
-  const bottom = await last.evaluate((el) => el.getBoundingClientRect().bottom + window.scrollY);
-  const width = page.viewportSize()?.width ?? DESKTOP.width;
+  const from = await pageBox(first);
+  const to = await pageBox(last);
   await page.screenshot({
     path: file,
     fullPage: true,
     animations: "disabled",
     caret: "hide",
-    clip: { x: 0, y: top - margin, width, height: bottom - top + 2 * margin },
+    clip: { x: from.left - margin, y: from.top - margin, width: from.right - from.left + 2 * margin, height: to.bottom - from.top + 2 * margin },
   });
 }
 
+/**
+ * The whole simulator at 1280 px, the README's first image: the top bar,
+ * intro and toolbar, then the diagram with the choices rail beside it, the
+ * stat tiles, the event log and the graphs. The full page rather than a
+ * crop, because any crop above the graphs would cut the rail in half.
+ */
 test("Cold cache after the crash, desktop", async ({ browser }) => {
   const page = await newPage(browser, DESKTOP);
-  await page.goto("/");
+  await openApp(page);
   await runTo(page, AFTER_CRASH);
-  await savePanels(page, architecture(page), metrics(page), path.join(screenshotsDir, "cold-cache-desktop.png"));
+  await settle(page);
+  await page.screenshot({
+    path: path.join(screenshotsDir, "cold-cache-desktop.png"),
+    fullPage: true,
+    animations: "disabled",
+    caret: "hide",
+  });
 });
 
+/**
+ * The light theme, to show the switch exists: at 1024 px the diagram runs
+ * the full width with nothing beside it, so the page from the top bar (with
+ * the theme switch) to the bottom of the diagram is a clean crop.
+ */
+test("Cold cache after the crash, light theme", async ({ browser }) => {
+  const page = await newPage(browser, NARROW_DESKTOP, 1, "light");
+  await openApp(page, "light");
+  await runTo(page, AFTER_CRASH);
+  await settle(page);
+  const bottom = (await pageBox(architecture(page))).bottom;
+  // The toolbar's buttons, focused by the playback steps, would show a ring.
+  await page.evaluate(() => {
+    (document.activeElement as HTMLElement | null)?.blur();
+  });
+  await page.screenshot({
+    path: path.join(screenshotsDir, "cold-cache-light.png"),
+    fullPage: true,
+    animations: "disabled",
+    caret: "hide",
+    // The diagram's panel and the main column's 12 px gap below it.
+    clip: { x: 0, y: 0, width: NARROW_DESKTOP.width, height: bottom + 12 },
+  });
+});
+
+/**
+ * The left column at 1280 px, from the diagram to the end of the graphs,
+ * without the rail: the diagram and the graphs after a choice.
+ */
 test("Growing pains with a cache, desktop", async ({ browser }) => {
   const page = await newPage(browser, DESKTOP);
-  await page.goto("/");
+  await openApp(page);
   await openScenario(page, "Growing pains");
   // Past tick 120 the database is overloaded; the cache brings it back.
   await runTo(page, 150);
   await choose(page, "Add a cache");
   await runTo(page, 300);
-  await savePanels(page, architecture(page), metrics(page), path.join(screenshotsDir, "growing-pains-desktop.png"));
+  await saveRegion(page, architecture(page), metrics(page), path.join(screenshotsDir, "growing-pains-desktop.png"));
 });
 
 test("the run summary after a Cold cache run with one choice", async ({ browser }) => {
   const page = await newPage(browser, DESKTOP);
-  await page.goto("/");
+  await openApp(page);
   await runTo(page, AFTER_CRASH);
   await choose(page, "Restart the cache");
   await page.getByRole("button", { name: "Speed 8×" }).click();
@@ -103,16 +176,21 @@ test("the run summary after a Cold cache run with one choice", async ({ browser 
   await page.screenshot({ path: path.join(screenshotsDir, "debrief.png"), animations: "disabled", caret: "hide" });
 });
 
+/**
+ * The first screen on a phone, unscrolled: the top bar, the short intro,
+ * the toolbar and the diagram, with the start of the choices below.
+ */
 test("Cold cache on a phone", async ({ browser }) => {
   const page = await newPage(browser, PHONE, 2);
-  await page.goto("/");
+  await openApp(page);
   await runTo(page, AFTER_CRASH);
-  // The controls at the top of the screen, with the diagram right below them.
-  // The 4 px above the Playback panel stay inside the gap between panels and
-  // clear of the shadow of the panel above, which reaches about 10 px down.
-  await page.getByRole("region", { name: "Playback" }).evaluate((el) => {
-    window.scrollTo(0, el.getBoundingClientRect().top + window.scrollY - 4);
+  await page.evaluate(() => {
+    (document.activeElement as HTMLElement | null)?.blur();
+    window.scrollTo(0, 0);
   });
+  // The diagram must be on the first screen, or this is not the shot the README describes.
+  const diagramBottom = await diagram(page).evaluate((svg) => svg.getBoundingClientRect().bottom);
+  expect(diagramBottom, "the diagram's bottom edge on the phone's first screen").toBeLessThanOrEqual(PHONE.height);
   // The diagram scrolls sideways in its panel. A phone shows one whole box
   // and part of the arrows on each side, not two boxes, so the crashed cache
   // is centred, then nudged so the arrows' labels show in full too. Fails if
@@ -124,7 +202,8 @@ test("Cold cache on a phone", async ({ browser }) => {
     const view = scroller.getBoundingClientRect();
     /** Every node box and every label on an arrow, where they are now. */
     const parts = () => [
-      ...[...scroller.querySelectorAll("[data-node-id] > rect")].map((el) => ({
+      // The box itself, not the load bar's track and fill (also rects in the node).
+      ...[...scroller.querySelectorAll("[data-node-id] > .diagram-node__box")].map((el) => ({
         name: `the ${String(el.parentElement?.getAttribute("data-node-id"))} box`,
         rect: el.getBoundingClientRect(),
       })),
@@ -135,7 +214,7 @@ test("Cold cache on a phone", async ({ browser }) => {
     ];
     const shown = () => parts().filter(({ rect }) => rect.right > view.left && rect.left < view.right);
 
-    const cache = scroller.querySelector('[data-node-id="cache"] > rect')?.getBoundingClientRect();
+    const cache = scroller.querySelector('[data-node-id="cache"] > .diagram-node__box')?.getBoundingClientRect();
     if (cache === undefined) return "no cache box in the diagram";
     scroller.scrollLeft += (cache.left + cache.right) / 2 - (view.left + view.right) / 2;
 
@@ -158,22 +237,18 @@ test("Cold cache on a phone", async ({ browser }) => {
 
 /**
  * The share image: a composition made for link previews, where the page
- * itself would be too small to read. It takes the real diagram and the
- * latency and error graphs from the app at tick 90 (shot at 2× for sharp
- * lines), then lays them out at 1200 × 630 under the name and tagline, in the
- * app's own colours and font.
+ * itself would be too small to read. It takes the real diagram and the stat
+ * tiles from the app at tick 90 in the dark theme (shot at 2× for sharp
+ * lines and text), then lays them out at 1200 × 630 under the name and
+ * tagline, in the app's own colours and fonts.
  */
 test("the share image, 1200 × 630", async ({ browser }) => {
   const app = await newPage(browser, DESKTOP, 2);
-  await app.goto("/");
+  await openApp(app);
   await runTo(app, 90);
   await settle(app);
   const diagramPng = await diagram(app).screenshot({ animations: "disabled" });
-  /** A graph's plot and axes, without its legend and caption. */
-  const plot = (title: string) =>
-    metrics(app).getByRole("figure").filter({ hasText: title }).locator(".u-wrap").screenshot({ animations: "disabled" });
-  const latencyPng = await plot("End-to-end latency");
-  const errorsPng = await plot("Error rate");
+  const tilesPng = await statTiles(app).locator("dl").screenshot({ animations: "disabled" });
   const style = await app.evaluate(() => {
     const root = getComputedStyle(document.documentElement);
     const token = (name: string) => root.getPropertyValue(name).trim();
@@ -199,31 +274,26 @@ test("the share image, 1200 × 630", async ({ browser }) => {
     <style>
       * { box-sizing: border-box; margin: 0; }
       body {
-        width: 1200px; height: 630px; padding: 48px 56px; overflow: hidden;
-        display: flex; flex-direction: column; gap: 24px;
+        width: 1200px; height: 630px; padding: 40px 48px; overflow: hidden;
+        display: flex; flex-direction: column; gap: 20px;
         background: ${style.background}; color: ${style.text}; font-family: ${style.font};
       }
-      h1 { display: flex; align-items: center; gap: 18px; font-size: 60px; letter-spacing: -0.02em; }
-      h1::before { content: ""; width: 36px; height: 36px; border-radius: 8px; background: ${style.accent}; }
-      p { margin-top: 6px; font-size: 28px; color: ${style.muted}; }
-      .card { background: ${style.surface}; border: 1px solid ${style.border}; border-radius: 12px; padding: 16px 20px; }
-      .row { flex: 1; min-height: 0; display: flex; gap: 24px; }
-      .row .card { display: flex; flex-direction: column; gap: 8px; }
-      .label { font-size: 18px; font-weight: 600; }
-      img { display: block; max-width: 100%; min-height: 0; object-fit: contain; object-position: left; }
-      .diagram img { width: 100%; }
-      .row .card { flex: 1; }
-      .row img { flex: 1; }
+      header { display: flex; align-items: baseline; gap: 24px; }
+      h1 { display: flex; align-items: center; gap: 16px; font-size: 52px; letter-spacing: -0.02em; white-space: nowrap; }
+      h1::before { content: ""; width: 30px; height: 30px; border-radius: 7px; background: ${style.accent}; }
+      p { padding-left: 24px; border-left: 2px solid ${style.border}; font-size: 24px; line-height: 1.3; color: ${style.muted}; }
+      .card { background: ${style.surface}; border: 1px solid ${style.border}; border-radius: 10px; padding: 14px 18px; }
+      .label { display: block; margin-bottom: 8px; font-size: 15px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: ${style.muted}; }
+      .diagram { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+      .diagram img { flex: 1; min-height: 0; width: 100%; object-fit: contain; }
+      .tiles img { display: block; width: 100%; }
     </style>
     <header>
       <h1>SystemSim</h1>
       <p>See how software systems behave under load, failure and growth.</p>
     </header>
-    <div class="card diagram">${image(diagramPng, "Architecture diagram")}</div>
-    <div class="row">
-      <div class="card"><span class="label">End-to-end latency</span>${image(latencyPng, "Latency graph")}</div>
-      <div class="card"><span class="label">Error rate</span>${image(errorsPng, "Error rate graph")}</div>
-    </div>`);
+    <div class="card diagram"><span class="label">Architecture</span>${image(diagramPng, "Architecture diagram")}</div>
+    <div class="tiles">${image(tilesPng, "Latest tick: p99 latency, error rate, throughput and monthly cost")}</div>`);
   await page.screenshot({ path: path.join(publicDir, "og-image.png") });
 });
 

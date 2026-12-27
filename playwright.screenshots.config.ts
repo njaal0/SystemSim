@@ -27,7 +27,9 @@ export default defineConfig({
     // A fixed scale, so the images do not depend on the screen they are made
     // on. Pixels still only match on the same OS: the font stack is system-ui.
     deviceScaleFactor: 1,
-    colorScheme: "light",
+    // The page ignores the system setting (dark unless light is stored); each
+    // shot sets its own scheme to match the theme it shows.
+    colorScheme: "dark",
   },
   webServer: {
     command: `npm run build && npm run preview -- --port ${String(PORT)} --strictPort`,
