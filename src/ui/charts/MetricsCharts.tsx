@@ -1,0 +1,178 @@
+// The four live graphs: latency, error rate, throughput and monthly cost.
+//
+// The chart options are memoised on the time label, so the charts are created
+// once (and again only if the label changes) and then only receive new data
+// each tick (see UPlotChart).
+
+import { useMemo } from "react";
+import uPlot from "uplot";
+
+import type { TickMetrics } from "../../engine/index.ts";
+import { LATENCY_TARGET_MS } from "../../scenarios/index.ts";
+import { formatRps } from "../format.ts";
+import { costData, errorRateData, latencyData, markersFrom, throughputData } from "./chartData.ts";
+import { chartColours } from "./colours.ts";
+import { UPlotChart, type UPlotChartProps } from "./UPlotChart.tsx";
+import "./MetricsCharts.css";
+
+export interface MetricsChartsProps {
+  /**
+   * One TickMetrics per tick run so far, oldest first, as returned in the
+   * engine's `ticked` events. May be empty before the first tick.
+   */
+  readonly history: readonly TickMetrics[];
+  /**
+   * The x axis label. Defaults to "Simulated time (s)", which fits scenarios
+   * where a tick is one second. Pass another label when the scenario's ticks
+   * stand for more real time (`ScenarioSummary.compressedTime`, e.g. Growing
+   * pains). Changing it recreates the charts, so keep it stable.
+   */
+  readonly timeLabel?: string;
+}
+
+const DEFAULT_TIME_LABEL = "Simulated time (s)";
+
+type ChartOptions = UPlotChartProps["options"];
+
+/** y scales start at 0, so a small change does not look like a big one. */
+const fromZero: uPlot.Range.Function = (_chart, _min, max) => [0, Number.isFinite(max) && max > 0 ? max * 1.1 : 1];
+
+/** Like fromZero, but never above 100, so a full failure does not show 110%. */
+const percentFromZero: uPlot.Range.Function = (chart, min, max, scaleKey) => {
+  const [low, high] = fromZero(chart, min, max, scaleKey);
+  return [low, Math.min(high ?? 1, 100)];
+};
+
+/** Formats a legend value, with a dash for a gap. */
+function format(unit: string, digits = 0) {
+  return (_chart: uPlot, value: number | null) => (value == null ? "–" : `${value.toFixed(digits)} ${unit}`);
+}
+
+/**
+ * Formats a rate in the legend the same way as the diagram ("20K rps"), with
+ * a dash for a gap. The axis tick labels keep uPlot's own format.
+ */
+function rateLegend(_chart: uPlot, value: number | null): string {
+  return value == null ? "–" : formatRps(value);
+}
+
+/**
+ * A dash pattern in canvas pixels. uPlot passes `series.dash` to the canvas
+ * without scaling it for the pixel ratio, so unscaled dashes look solid on
+ * high-density screens.
+ */
+function dash(...lengths: number[]): number[] {
+  return lengths.map((length) => length * uPlot.pxRatio);
+}
+
+/** Options every chart shares, plus its own y axis label, y range and series. */
+function chartOptions(
+  timeLabel: string,
+  yLabel: string,
+  series: uPlot.Series[],
+  range: uPlot.Range.Function = fromZero,
+): ChartOptions {
+  const axis = { stroke: chartColours.axis, grid: { stroke: chartColours.grid }, ticks: { stroke: chartColours.grid } };
+  return {
+    // The x values are ticks, not Unix timestamps.
+    scales: { x: { time: false }, y: { range } },
+    axes: [
+      { ...axis, label: timeLabel },
+      { ...axis, label: yLabel, size: 60 },
+    ],
+    series: [{ label: "Tick", value: (_chart, value: number | null) => (value == null ? "–" : String(value)) }, ...series],
+    cursor: { drag: { x: false, y: false } },
+  };
+}
+
+/** The options for the four charts, in the order they are drawn. */
+function allOptions(timeLabel: string) {
+  return {
+    latency: chartOptions(timeLabel, "Latency (ms)", [
+      { label: "p50", stroke: chartColours.blue, width: 2, value: format("ms") },
+      { label: "p99", stroke: chartColours.vermillion, width: 2, dash: dash(8, 3), value: format("ms") },
+      {
+        label: `Target (${LATENCY_TARGET_MS} ms)`,
+        stroke: chartColours.grey,
+        width: 1,
+        dash: dash(3, 3),
+        value: format("ms"),
+      },
+    ]),
+    errorRate: chartOptions(
+      timeLabel,
+      "Errors (%)",
+      [{ label: "Error rate", stroke: chartColours.vermillion, width: 2, value: format("%", 1) }],
+      percentFromZero,
+    ),
+    throughput: chartOptions(timeLabel, "Requests per second", [
+      { label: "Offered", stroke: chartColours.grey, width: 1, dash: dash(3, 3), value: rateLegend },
+      { label: "Completed", stroke: chartColours.blue, width: 2, value: rateLegend },
+      { label: "Failed", stroke: chartColours.vermillion, width: 2, dash: dash(8, 3), value: rateLegend },
+      { label: "Waiting to retry", stroke: chartColours.black, width: 2, dash: dash(10, 3, 2, 3), value: rateLegend },
+    ]),
+    cost: chartOptions(timeLabel, "USD per month", [
+      { label: "Monthly cost", stroke: chartColours.green, width: 2, value: format("USD") },
+    ]),
+  };
+}
+
+export function MetricsCharts({ history, timeLabel = DEFAULT_TIME_LABEL }: MetricsChartsProps) {
+  // Recreated only when the label changes, never per tick.
+  const options = useMemo(() => allOptions(timeLabel), [timeLabel]);
+
+  // The arrays are rebuilt only when the history changes.
+  const charts = useMemo(
+    () => ({
+      latency: latencyData(history),
+      errorRate: errorRateData(history),
+      throughput: throughputData(history),
+      cost: costData(history),
+      markers: markersFrom(history),
+    }),
+    [history],
+  );
+
+  return (
+    <div className="metrics-charts">
+      <p className="metrics-charts__key">
+        Vertical lines mark <span className="metrics-charts__incident">incidents (dashed)</span> and{" "}
+        <span className="metrics-charts__choice">choices (dotted)</span>.
+      </p>
+
+      <figure className="metrics-charts__chart">
+        <h3>End-to-end latency</h3>
+        <UPlotChart options={options.latency} data={charts.latency} markers={charts.markers} />
+        <figcaption>
+          Successful requests only. A gap means nothing completed in that tick. Each server’s latency is capped at
+          its timeout, and a retried request adds one second per retry, so a high, flat p99 means the system is
+          saturated, not stable.
+        </figcaption>
+      </figure>
+
+      <figure className="metrics-charts__chart">
+        <h3>Error rate</h3>
+        <UPlotChart options={options.errorRate} data={charts.errorRate} markers={charts.markers} />
+        <figcaption>
+          Requests that failed for good, as a share of all that finished. A gap means nothing finished in that tick.
+          Requests still queued or waiting to retry are not yet errors, so 0% does not by itself mean healthy.
+        </figcaption>
+      </figure>
+
+      <figure className="metrics-charts__chart">
+        <h3>Throughput</h3>
+        <UPlotChart options={options.throughput} data={charts.throughput} markers={charts.markers} />
+        <figcaption>
+          Offered by users, completed, failed and waiting to retry, in requests per second. Offered minus completed
+          and failed is still queued or waiting to retry. Completed can exceed offered while a backlog drains.
+        </figcaption>
+      </figure>
+
+      <figure className="metrics-charts__chart">
+        <h3>Monthly cost (illustrative)</h3>
+        <UPlotChart options={options.cost} data={charts.cost} markers={charts.markers} />
+        <figcaption>Illustrative prices, not quotes from a provider.</figcaption>
+      </figure>
+    </div>
+  );
+}

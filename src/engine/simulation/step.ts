@@ -21,7 +21,9 @@
 //
 // 4. End-to-end metrics: the paths requests took and their latencies
 //    (paths.ts), combined into one p50 and p99 (percentiles.ts, ADR 0004),
-//    the error rate and the illustrative monthly cost.
+//    the error rate and the illustrative monthly cost. Each edge reports
+//    the first attempts and the retries it carried, so a node's arrivals
+//    are the sum over its incoming edges (plus the user traffic at the entry).
 //
 // The core never looks inside a node's config or state, and never names a
 // component type: it only uses the component contract (components/types.ts).
@@ -64,7 +66,7 @@ import {
 import { applyChanges, type Action, type ChoiceLookup } from "./changes.ts";
 import { tickGraph } from "./graph.ts";
 import { offeredLoad } from "./load.ts";
-import type { NodeMetrics, PathMetrics, TickMetrics } from "./metrics.ts";
+import type { EdgeMetrics, NodeMetrics, PathMetrics, TickMetrics } from "./metrics.ts";
 import { tracePaths, type FlowPath, type PathNodeInput, type RetryArrival } from "./paths.ts";
 import { mixturePercentiles } from "./percentiles.ts";
 import { addRates, scaleRates, sumRates } from "./rates.ts";
@@ -127,6 +129,7 @@ export function step(state: SimState, actions: readonly Action[], choices: Choic
       paths: flow.paths.map((path) => pathMetrics(path, flow.completedRps)),
       monthlyCostUsd: monthlyCostUsd(changed),
       nodes: flow.nodeMetrics,
+      edges: flow.edgeMetrics,
       events: changes.events,
     },
   };
@@ -215,6 +218,8 @@ interface FlowResult {
   readonly failedRps: number;
   readonly retryRps: number;
   readonly nodeMetrics: Record<string, NodeMetrics>;
+  /** Per edge, in the order of the edges. */
+  readonly edgeMetrics: EdgeMetrics[];
   /** Every path with its completed traffic this tick (paths.ts). */
   readonly paths: FlowPath[];
 }
@@ -298,9 +303,12 @@ function runFlow(state: SimState, offered: Rates): FlowResult {
   send(state.entry, offered);
   let retryRps = 0;
   const retryArrivals: RetryArrival[] = [];
+  // Retries arriving over each edge this tick (index = edge index), for the edge metrics.
+  const retriesArrived: Rates[] = [];
   for (const edge of edges) {
     const due = retriesDue(edge);
     send(edge.to, due);
+    retriesArrived.push(due);
     retryRps += totalRate(due);
     // By attempt, so the paths can add the retry delay (paths.ts).
     edge.retriesInFlight.forEach((rates, k) => {
@@ -387,5 +395,12 @@ function runFlow(state: SimState, offered: Rates): FlowResult {
     tickSeconds: state.tickSeconds,
   });
 
-  return { nodes: nextNodes, edges: nextEdges, completedRps, failedRps, retryRps, nodeMetrics, paths };
+  const edgeMetrics: EdgeMetrics[] = edges.map((edge, e) => ({
+    from: edge.from,
+    to: edge.to,
+    firstAttemptRps: totalRate(firstAttempts[e] ?? ZERO_RATES),
+    retryRps: totalRate(retriesArrived[e] ?? ZERO_RATES),
+  }));
+
+  return { nodes: nextNodes, edges: nextEdges, completedRps, failedRps, retryRps, nodeMetrics, edgeMetrics, paths };
 }

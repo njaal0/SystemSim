@@ -1,0 +1,31 @@
+import { describe, expect, it } from "vitest";
+
+import { formatRetries, hasNoCapacity, healthLabel, shortId } from "./labels.ts";
+
+describe("diagram labels", () => {
+  it("labels retries with the shared rate format", () => {
+    expect(formatRetries(565.2)).toBe("565 retries");
+  });
+
+  it("names health, with at least 1% speed for a degraded node and down for a factor of 0", () => {
+    expect(healthLabel({ status: "up", factor: 1 })).toBe("up");
+    expect(healthLabel({ status: "down", factor: 0 })).toBe("down");
+    expect(healthLabel({ status: "degraded", factor: 0.5 })).toBe("degraded (50% speed)");
+    expect(healthLabel({ status: "degraded", factor: 0.001 })).toBe("degraded (1% speed)");
+    expect(healthLabel({ status: "degraded", factor: 0 })).toBe("down");
+    expect(healthLabel({ status: "degraded", factor: Number.NaN })).toBe("down");
+  });
+
+  it("knows when a node has no capacity", () => {
+    expect(hasNoCapacity({ status: "down", factor: 0 })).toBe(true);
+    expect(hasNoCapacity({ status: "degraded", factor: 0 })).toBe(true);
+    expect(hasNoCapacity({ status: "degraded", factor: 0.2 })).toBe(false);
+    expect(hasNoCapacity({ status: "up", factor: 1 })).toBe(false);
+  });
+
+  it("shortens ids longer than 16 characters", () => {
+    expect(shortId("db")).toBe("db");
+    expect(shortId("exactly-16-chars")).toBe("exactly-16-chars");
+    expect(shortId("primary-database-eu-west-1")).toBe("primary-databas…");
+  });
+});

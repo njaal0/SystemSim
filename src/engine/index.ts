@@ -22,4 +22,4 @@ export {
   type ScenarioApp,
   type ScenarioError,
 } from "./scenario/index.ts";
-export type { Action, NodeMetrics, PathMetrics, SimState, TickEvent, TickMetrics } from "./simulation/index.ts";
+export type { Action, EdgeMetrics, NodeMetrics, PathMetrics, SimState, TickEvent, TickMetrics } from "./simulation/index.ts";

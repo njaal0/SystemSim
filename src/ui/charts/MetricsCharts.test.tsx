@@ -1,0 +1,122 @@
+import { render, screen } from "@testing-library/react";
+import type uPlot from "uplot";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { TickMetrics } from "../../engine/index.ts";
+import { runScenario } from "../testRuns.ts";
+import { latencyData } from "./chartData.ts";
+import { MetricsCharts } from "./MetricsCharts.tsx";
+
+// jsdom has no canvas, so uPlot is replaced with a fake that draws nothing
+// but records how it was constructed.
+const uPlotMock = vi.hoisted(() => {
+  const constructor = Object.assign(
+    vi.fn(function (this: Record<string, unknown>) {
+      this.setData = vi.fn();
+      this.setSize = vi.fn();
+      this.destroy = vi.fn();
+    }),
+    { pxRatio: 2 },
+  );
+  return { constructor };
+});
+
+vi.mock("uplot", () => ({ default: uPlotMock.constructor }));
+
+/** The options and data each chart was created with, in creation order. */
+function createdCharts() {
+  return uPlotMock.constructor.mock.calls.map((call) => {
+    const [opts, data] = call as unknown as [uPlot.Options, uPlot.AlignedData];
+    return { opts, data };
+  });
+}
+
+function shortHistory(): readonly TickMetrics[] {
+  return runScenario("cold-cache", 5).history;
+}
+
+const headings = ["End-to-end latency", "Error rate", "Throughput", "Monthly cost (illustrative)"];
+
+describe("MetricsCharts", () => {
+  beforeEach(() => {
+    uPlotMock.constructor.mockClear();
+  });
+
+  it("renders the four charts with headings for a short history", () => {
+    const history = shortHistory();
+    expect(history).toHaveLength(5);
+
+    render(<MetricsCharts history={history} />);
+
+    expect(screen.getAllByRole("heading").map((heading) => heading.textContent)).toEqual(headings);
+  });
+
+  it("renders without crashing on an empty history", () => {
+    render(<MetricsCharts history={[]} />);
+
+    expect(screen.getAllByRole("heading")).toHaveLength(4);
+  });
+
+  it("creates four charts with numeric (not time) x scales and the expected series", () => {
+    const history = shortHistory();
+    render(<MetricsCharts history={history} />);
+
+    const charts = createdCharts();
+    expect(charts).toHaveLength(4);
+    for (const { opts } of charts) expect(opts.scales?.x?.time).toBe(false);
+    expect(charts.map(({ opts }) => opts.series.map((series) => series.label))).toEqual([
+      ["Tick", "p50", "p99", "Target (500 ms)"],
+      ["Tick", "Error rate"],
+      ["Tick", "Offered", "Completed", "Failed", "Waiting to retry"],
+      ["Tick", "Monthly cost"],
+    ]);
+    expect(charts[0]?.data).toEqual(latencyData(history));
+  });
+
+  it("starts y scales at 0 with headroom, and caps the error rate at 100%", () => {
+    render(<MetricsCharts history={shortHistory()} />);
+
+    const ranges = createdCharts().map(({ opts }) => opts.scales?.y?.range as uPlot.Range.Function);
+    const chart = {} as uPlot;
+    for (const range of ranges) {
+      expect(range(chart, 5, 40, "y")).toEqual([0, 44]);
+      expect(range(chart, null as unknown as number, null as unknown as number, "y")).toEqual([0, 1]);
+    }
+    const errorRange = ranges[1]!;
+    expect(errorRange(chart, 0, 100, "y")).toEqual([0, 100]);
+  });
+
+  it("writes rates in the throughput legend the same way as the diagram", () => {
+    render(<MetricsCharts history={shortHistory()} />);
+
+    const throughput = createdCharts()[2]?.opts.series ?? [];
+    const chart = {} as uPlot;
+    for (const series of throughput.slice(1)) {
+      const value = series.value as (chart: uPlot, value: number | null) => string;
+      expect(value(chart, 20_000)).toBe("20K rps");
+      expect(value(chart, 1234.5)).toBe("1,235 rps");
+      expect(value(chart, null)).toBe("–");
+    }
+  });
+
+  it("scales dash patterns by uPlot's pixel ratio", () => {
+    render(<MetricsCharts history={shortHistory()} />);
+
+    const p99 = createdCharts()[0]?.opts.series[2];
+    expect(p99?.dash).toEqual([16, 6]); // [8, 3] at pxRatio 2
+  });
+
+  it("uses the time label on every x axis, and recreates the charts only when it changes", () => {
+    const history = shortHistory();
+    const { rerender } = render(<MetricsCharts history={history} />);
+    for (const { opts } of createdCharts()) expect(opts.axes?.[0]?.label).toBe("Simulated time (s)");
+
+    rerender(<MetricsCharts history={[...history]} />);
+    expect(createdCharts()).toHaveLength(4);
+
+    rerender(<MetricsCharts history={history} timeLabel="Simulated time (about 6 months)" />);
+    const charts = createdCharts();
+    expect(charts).toHaveLength(8);
+    for (const { opts } of charts.slice(4)) expect(opts.axes?.[0]?.label).toBe("Simulated time (about 6 months)");
+  });
+});

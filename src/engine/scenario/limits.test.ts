@@ -5,6 +5,7 @@ import {
   countRoutes,
   MAX_ADD_NODE_EDGES,
   MAX_AVAILABLE_CHOICES,
+  MAX_DURATION_TICKS,
   MAX_EDGES,
   MAX_ID_LENGTH,
   MAX_INCIDENTS,
@@ -228,6 +229,44 @@ describe("loadScenario: array caps", () => {
   it("rejects a sparse incidents array of length 1e7 quickly, with one error", { timeout: 1000 }, () => {
     const input = { ...scenario(ladder(1)), incidents: new Array(1e7) };
     expect(errorsOf(loadScenario(input))).toEqual([`incidents: at most ${MAX_INCIDENTS} incidents`]);
+  });
+});
+
+describe("loadScenario: duration cap", () => {
+  const withDuration = (durationTicks: number) => ({ ...scenario(ladder(1)), timeline: { durationTicks } });
+
+  it("loads a run of MAX_DURATION_TICKS ticks", () => {
+    expect(loadScenario(withDuration(MAX_DURATION_TICKS)).ok).toBe(true);
+  });
+
+  it("rejects one tick more", () => {
+    expect(errorsOf(loadScenario(withDuration(MAX_DURATION_TICKS + 1)))).toEqual([
+      `timeline.durationTicks: at most ${MAX_DURATION_TICKS} ticks`,
+    ]);
+  });
+
+  it("rejects a run of 1e7 ticks", () => {
+    expect(errorsOf(loadScenario(withDuration(1e7)))).toEqual([`timeline.durationTicks: at most ${MAX_DURATION_TICKS} ticks`]);
+  });
+
+  it("bounds incidents and spikes by the timeline, so by the cap too", () => {
+    const lastTick = MAX_DURATION_TICKS - 1;
+    const atCap = {
+      ...withDuration(MAX_DURATION_TICKS),
+      load: { users: { pattern: "spike", base: 100, peak: 200, atTick: lastTick, durationTicks: 1 }, requestsPerUserPerSecond: 1, readRatio: 0.9 },
+      incidents: [{ atTick: lastTick, label: "x", operations: [] }],
+    };
+    expect(loadScenario(atCap).ok).toBe(true);
+
+    const past = {
+      ...atCap,
+      load: { ...atCap.load, users: { ...atCap.load.users, atTick: MAX_DURATION_TICKS } },
+      incidents: [{ atTick: MAX_DURATION_TICKS, label: "x", operations: [] }],
+    };
+    const errors = errorsOf(loadScenario(past));
+    expect(errors).toHaveLength(2);
+    expect(errors.some((e) => e.startsWith("load.users.durationTicks: the spike"))).toBe(true);
+    expect(errors.some((e) => e.startsWith("incidents[0].atTick: tick 3600 is outside the timeline"))).toBe(true);
   });
 });
 

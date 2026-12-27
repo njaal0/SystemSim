@@ -12,6 +12,7 @@ import { z } from "zod";
 import {
   countRoutes,
   MAX_AVAILABLE_CHOICES,
+  MAX_DURATION_TICKS,
   MAX_EDGES,
   MAX_INCIDENTS,
   MAX_NODES,
@@ -49,8 +50,11 @@ const AppSchema = z.strictObject({
 });
 
 const TimelineSchema = z.strictObject({
-  /** Length of the run. Ticks are numbered 0 to durationTicks - 1. */
-  durationTicks: PositiveInt,
+  /**
+   * Length of the run. Ticks are numbered 0 to durationTicks - 1. At most
+   * MAX_DURATION_TICKS (limits.ts), so the UI's per-tick history stays bounded.
+   */
+  durationTicks: PositiveInt.max(MAX_DURATION_TICKS, `at most ${MAX_DURATION_TICKS} ticks`),
   /** Label shown when ticks stand for more real time, e.g. "about 6 months". */
   compressedTime: z.string().min(1).optional(),
 });

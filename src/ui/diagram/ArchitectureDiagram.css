@@ -1,0 +1,109 @@
+/* Architecture diagram. Neutral colours that read well on white; every state
+   is also written as text on the node, so colour is never the only signal. */
+
+.architecture-diagram {
+  --diagram-text: #1f2933;
+  --diagram-muted: #52606d;
+  --diagram-node-fill: #ffffff;
+  --diagram-node-border: #52606d;
+  --diagram-edge: #616e7c;
+  --diagram-bar: #3e6ea8;
+  --diagram-degraded: #8a5a00;
+  --diagram-down-fill: #e4e7eb;
+  --diagram-down-border: #323f4b;
+  --diagram-overloaded: #b42318;
+
+  /* On narrow screens the SVG keeps a minimum width and this scrolls, inside
+     the panel rather than widening the page. For that to work in a grid or
+     flex layout, the parent must let this shrink: a grid column must be
+     minmax(0, 1fr), not 1fr (whose minimum is the content's width). The app
+     shell that holds this panel comes next and must follow that rule. */
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+  color: var(--diagram-text);
+}
+
+.architecture-diagram svg {
+  display: block;
+  height: auto;
+  font-family: system-ui, sans-serif;
+}
+
+.architecture-diagram text {
+  fill: var(--diagram-text);
+  font-size: 13px;
+}
+
+.architecture-diagram__arrowhead {
+  fill: var(--diagram-edge);
+}
+
+.diagram-edge path {
+  stroke: var(--diagram-edge);
+}
+
+/* 13 px like the nodes, so at the minimum scale (0.85) it is still 11 px. */
+.diagram-edge text {
+  fill: var(--diagram-muted);
+}
+
+.diagram-edge .diagram-edge__retries {
+  fill: var(--diagram-overloaded);
+}
+
+.diagram-node__box {
+  fill: var(--diagram-node-fill);
+  stroke: var(--diagram-node-border);
+  stroke-width: 1.5;
+}
+
+.diagram-node__type {
+  font-weight: 600;
+}
+
+.diagram-node .diagram-node__id {
+  fill: var(--diagram-muted);
+}
+
+.diagram-node__bar {
+  fill: var(--diagram-bar);
+}
+
+/* Degraded: dashed border and darker amber status text. */
+.diagram-node--degraded .diagram-node__box {
+  stroke: var(--diagram-degraded);
+  stroke-dasharray: 6 3;
+}
+
+.diagram-node--degraded .diagram-node__health {
+  fill: var(--diagram-degraded);
+  font-weight: 600;
+}
+
+/* Down: greyed-out box with a dashed border. */
+.diagram-node--down .diagram-node__box {
+  fill: var(--diagram-down-fill);
+  stroke: var(--diagram-down-border);
+  stroke-dasharray: 4 4;
+}
+
+.diagram-node--down .diagram-node__health {
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+/* Overloaded: thick red border, full red bar and bold load text. */
+.diagram-node--overloaded .diagram-node__box {
+  stroke: var(--diagram-overloaded);
+  stroke-width: 3;
+}
+
+.diagram-node--overloaded .diagram-node__bar {
+  fill: var(--diagram-overloaded);
+}
+
+.diagram-node--overloaded .diagram-node__load {
+  fill: var(--diagram-overloaded);
+  font-weight: 700;
+}

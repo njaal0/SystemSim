@@ -4,7 +4,30 @@ import { defineConfig } from "vitest/config";
 export default defineConfig({
   plugins: [react()],
   test: {
-    include: ["src/**/*.test.{ts,tsx}", "tests/**/*.test.ts"],
-    environment: "node",
+    // Two Vitest projects, one per test environment. `extends: true` keeps
+    // the shared config above (the React plugin) in each project.
+    projects: [
+      {
+        // Engine, scenarios and repo-level tests run in plain Node with no DOM
+        // globals, so an engine that touched the DOM would fail here
+        // (ADR 0003). src/engine/environment.test.ts guards this.
+        extends: true,
+        test: {
+          name: "node",
+          include: ["src/engine/**/*.test.ts", "src/scenarios/**/*.test.ts", "tests/**/*.test.ts"],
+          environment: "node",
+        },
+      },
+      {
+        // React components need a DOM: jsdom provides one for UI tests only.
+        extends: true,
+        test: {
+          name: "ui",
+          include: ["src/ui/**/*.test.{ts,tsx}"],
+          environment: "jsdom",
+          setupFiles: ["src/ui/test-setup.ts"],
+        },
+      },
+    ],
   },
 });
