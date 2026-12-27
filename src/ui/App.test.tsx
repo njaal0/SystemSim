@@ -331,7 +331,7 @@ describe("App", () => {
 
   it("every choice is a button named by its label, in scenario order", () => {
     render(<App />);
-    const names = ["Upgrade the database server", "Add an app server"];
+    const names = ["Upgrade the database server", "Add an app server", "Add a read replica"];
 
     const panel = within(choicesPanel());
     const buttons = panel.getAllByRole("button");
@@ -408,7 +408,7 @@ describe("App", () => {
   });
 
   describe("choices", () => {
-    it("lists Growing pains' four choices with their labels and descriptions", () => {
+    it("lists Growing pains' five choices with their labels and descriptions", () => {
       render(<App />);
       click("Growing pains");
 
@@ -418,8 +418,9 @@ describe("App", () => {
         ["Add a database index", /^Index the columns the shop searches by/],
         ["Add a cache", /^Keep popular reads in memory/],
         ["Upgrade the database server", /^Move the database to a bigger server/],
+        ["Add a read replica", /^Add a copy of the database that answers product reads/],
       ];
-      expect(panel.getAllByRole("button")).toHaveLength(4);
+      expect(panel.getAllByRole("button")).toHaveLength(5);
       for (const [name, description] of expected) {
         const element = panel.getByRole("button", { name, description });
         expect(isDisabled(element)).toBe(false);
@@ -597,7 +598,7 @@ describe("App", () => {
 
       expect(choiceList("Choices made")).toEqual([]);
       expect(choiceList("Pending")).toEqual([]);
-      expect(within(choicesPanel()).getAllByRole("button")).toHaveLength(4);
+      expect(within(choicesPanel()).getAllByRole("button")).toHaveLength(5);
     });
 
     describe("while playing (fake timers)", () => {

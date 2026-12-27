@@ -8,6 +8,7 @@
 import { addAppServer } from "./addAppServer.ts";
 import { addCache } from "./addCache.ts";
 import { addDatabaseIndex } from "./addDatabaseIndex.ts";
+import { addReadReplica } from "./addReadReplica.ts";
 import type { Choice } from "./types.ts";
 import { upgradeDatabase } from "./upgradeDatabase.ts";
 
@@ -17,6 +18,7 @@ const REGISTRY: Readonly<Record<string, Choice>> = Object.freeze({
   [upgradeDatabase.id]: upgradeDatabase,
   [addDatabaseIndex.id]: addDatabaseIndex,
   [addCache.id]: addCache,
+  [addReadReplica.id]: addReadReplica,
 });
 
 /** Ids of all registered choices. */

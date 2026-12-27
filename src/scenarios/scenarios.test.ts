@@ -244,6 +244,52 @@ describe("Growing pains", () => {
       const indexStorage = o(proactive("addDatabaseIndex")).finalCostUsd - o(none()).finalCostUsd;
       expect(combo.finalCostUsd).toBeCloseTo(o(proactive("addCache")).finalCostUsd + indexStorage, 6);
     });
+    it("addReadReplica: halves the database's reads, so it stays under 100% for longer, at the price of a second database", () => {
+      // Reads are shared equally between the database and the replica; every
+      // order still goes to the database. Recorded at tick 200 (about 7,300
+      // users): db utilisation 0.85 with a replica, 1.51 without; the
+      // replica itself 0.66. With a replica the db passes 100% around tick 245.
+      const replicated = proactive("addReadReplica");
+      for (let tick = 150; tick <= 200; tick++) {
+        expect(db(at(replicated, tick)).utilisation).toBeLessThan(1);
+        expect(at(replicated, tick).nodes["replica"]?.utilisation).toBeLessThan(1);
+        expect(db(at(none(), tick)).utilisation).toBeGreaterThan(1);
+      }
+      // Recorded: 428 vs 298 USD a month.
+      expect(o(replicated).finalCostUsd).toBeGreaterThan(o(none()).finalCostUsd);
+    });
+
+    it("replica + cache: the cache sits in front of both databases, with no failures over the whole run", () => {
+      const both = proactive("addReadReplica", "addCache");
+      const last = at(both, 599);
+      // Everything the cache forwards (its writes and read misses) reaches one
+      // of the two: writes go only to the db, read misses are shared.
+      expect(last.nodes["replica"]?.arrivalsRps).toBeGreaterThan(0);
+      expect(db(last).arrivalsRps + (last.nodes["replica"]?.arrivalsRps ?? 0)).toBeCloseTo(
+        last.nodes["cache"]?.forwardedRps ?? Number.NaN,
+        6,
+      );
+      expect(o(both).failedRequestSeconds).toBeLessThan(1);
+      expect(o(both).peakDbUtilisation).toBeLessThan(1);
+    });
+
+    it("replica + index: the order does not matter, because the index reaches the replica too", () => {
+      // An index built on the primary is replicated, so a replica added
+      // before the index ends up exactly like one copied from the indexed
+      // database. Recorded at tick 599: db 1.025, replica 0.45 either way
+      // (without the index on the replica, it would be at 1.80, with failures).
+      const replicaFirst = proactive("addReadReplica", "addDatabaseIndex");
+      const indexFirst = proactive("addDatabaseIndex", "addReadReplica");
+      const utilisations = (metrics: TickMetrics[], tick: number) => ({
+        db: db(at(metrics, tick)).utilisation,
+        replica: at(metrics, tick).nodes["replica"]?.utilisation,
+      });
+      for (const tick of [200, 400, 599]) {
+        expect(utilisations(replicaFirst, tick)).toEqual(utilisations(indexFirst, tick));
+      }
+      expect(utilisations(replicaFirst, 599).replica).toBeLessThan(0.5);
+      expect(o(replicaFirst)).toEqual(o(indexFirst));
+    });
   });
 
   describe("choices made after errors start (tick 150)", () => {
@@ -276,6 +322,21 @@ describe("Growing pains", () => {
       const cache = recoveredAt(reactive("addCache"));
       expect(cache).toBeGreaterThan(recoveredAt(reactive("addDatabaseIndex")) + 5);
       expect(cache).toBeGreaterThan(recoveredAt(reactive("upgradeDatabase")) + 5);
+    });
+
+    it("addReadReplica brings the db below 100% and errors under 1%, until growth overtakes it again", () => {
+      // Recorded: db utilisation 1.17 -> 0.65, errors under 1% at tick 151;
+      // the db is over 100% again at tick 243, errors over 1% at tick 276.
+      const replicated = reactive("addReadReplica");
+      expect(db(at(replicated, REACTIVE_TICK - 1)).utilisation).toBeGreaterThan(1);
+      expect(db(at(replicated, REACTIVE_TICK)).utilisation).toBeLessThan(1);
+      const recovered = recoveredAt(replicated);
+      expect(recovered).toBeGreaterThan(REACTIVE_TICK);
+      expect(recovered).toBeLessThanOrEqual(REACTIVE_TICK + RECOVERY_TICKS);
+      expect(firstTick(replicated, (m) => m.tick > REACTIVE_TICK && db(m).utilisation > 1)).toBeGreaterThan(
+        REACTIVE_TICK + RECOVERY_TICKS,
+      );
+      expect(firstTick(replicated, (m) => m.tick > recovered && m.errorRate > 0.01)).toBeGreaterThan(recovered);
     });
 
     it("addAppServer does not help: the error rate stays over 1% to the end", () => {
@@ -396,6 +457,43 @@ describe("Cold cache", () => {
     const late = o(run(coldCache, ["upgradeDatabase"], 70));
     expect(late.failedRequestSeconds).toBeLessThan(0.5 * o(none()).failedRequestSeconds);
     expect(late.failedRequestSeconds).toBeGreaterThan(o(run(coldCache, ["upgradeDatabase"], 30)).failedRequestSeconds);
+  });
+
+  it("a read replica added before the outage, or at its start, takes half the reads off the db: no failures, at a higher cost", () => {
+    // Behind the cache, the replica shares the cache's read misses; while the
+    // cache is down (bypassed) it shares every read. Recorded during the
+    // outage: db utilisation 1.025 with a replica (2.31 without), the replica
+    // 0.45. The db is still just over capacity, so its queue grows slowly and
+    // p99 goes over target, but nothing times out within the outage.
+    // Recorded cost: 550 vs 414 USD a month.
+    for (const atTick of [30, OUTAGE_START]) {
+      const replicated = run(coldCache, ["addReadReplica"], atTick);
+      for (const m of outage(replicated)) {
+        expect(db(m).utilisation).toBeLessThan(db(at(none(), m.tick)).utilisation);
+      }
+      expect(o(replicated).peakDbUtilisation).toBeLessThan(0.5 * o(none()).peakDbUtilisation);
+      expect(o(replicated).failedRequestSeconds).toBeLessThan(1);
+      expect(o(none()).failedRequestSeconds).toBeGreaterThan(1000);
+      expect(o(replicated).finalCostUsd).toBeGreaterThan(o(none()).finalCostUsd);
+    }
+  });
+
+  it("with a replica the db stays just above 100% in the outage: every order still goes to it", () => {
+    const replicated = run(coldCache, ["addReadReplica"], 30);
+    for (const m of outage(replicated)) {
+      expect(db(m).utilisation).toBeGreaterThan(1);
+      expect(db(m).utilisation).toBeLessThan(1.1);
+      // All 100 orders a second and half of the 900 reads.
+      expect(db(m).arrivalsRps).toBeCloseTo(m.offeredRps.write + 0.5 * m.offeredRps.read, 3);
+      expect(m.nodes["replica"]?.arrivalsRps).toBeCloseTo(0.5 * m.offeredRps.read, 3);
+      // Orders alone use more than half of the db's 2 cores.
+      const dbConfig = coldCache.architecture.nodes.find((n) => n.type === "database")?.config;
+      const orderShare = (m.offeredRps.write * (dbConfig?.serviceTimeMs?.write ?? 0)) / 1000 / (dbConfig?.cores ?? 1);
+      expect(orderShare).toBeGreaterThan(0.5);
+      expect(m.failedRps).toBeLessThan(NO_ERRORS);
+    }
+    // Without the replica the db is far over capacity.
+    expect(outage(none()).every((m) => db(m).utilisation > 1.4)).toBe(true);
   });
 
   it("adding an app server does not help: the db is the bottleneck", () => {

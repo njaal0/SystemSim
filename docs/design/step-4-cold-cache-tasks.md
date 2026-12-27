@@ -1,6 +1,6 @@
 # Build step 4: Cold cache in the UI
 
-Goal: in Cold cache, the visitor has several realistic ways to respond to the cache outage, and each one helps in a different way, at a different price. No choice is best on every measure. Growing pains gets the read replica too.
+Goal: in Cold cache, the visitor has several realistic ways to respond to the cache outage, and each one helps in a different way, at a different price. The engine's numbers decide the outcomes; the scenario is not tuned to make any choice look good. Growing pains gets the read replica too.
 
 It stays a simulator, not a game: the choices show consequences, never a score.
 
@@ -19,10 +19,11 @@ Every task ends with `npm run typecheck`, `npm run lint`, `npm test` and `npm ru
 - Engine story tests for Cold cache, during the outage:
   - with no choice, the database is overloaded;
   - restarting the cache early gives fewer failures than doing nothing, but the database stays overloaded for a while after the restart, while the cache warms;
-  - a read replica, or upgrading the database, keeps the database below 100%, at a higher monthly cost;
+  - upgrading the database keeps it below 100%, at a higher monthly cost;
+  - a read replica added by the start of the outage takes away most of the overload, with no failures during the outage (added later, some requests still fail), at a higher monthly cost, but the database stays just above 100% (about 102%): every order still goes to it, and orders alone use more than half of it. A replica helps reads, not writes;
   - shedding browsing keeps the database below 100% at no extra cost, with no failures at the database, but the load balancer turns away browsing, also after the cache has recovered, until shedding is stopped;
   - adding an app server does not help.
-- In Growing pains, a read replica brings the database below 100%. A cache added after a replica sits in front of both databases.
+- In Growing pains, a read replica brings the database below 100% for a while, until growth overtakes it. A cache added after a replica sits in front of both databases.
 - When an incident changes nothing (the cache was already restarted), the event log says so instead of repeating the incident as if it happened.
 - The diagram shows a replica as its own box, which edges carry only reads, and shedding on the load balancer.
 - The Cold cache intro mentions that there are several ways to respond, without saying which is best. App-level story tests play Cold cache through the page.

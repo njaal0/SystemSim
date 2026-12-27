@@ -1,4 +1,9 @@
 // Scale up: move the database to a server with twice the cores.
+//
+// The primary only: a read replica (components/readReplica.ts) keeps its own
+// size. In real life a replica's server is chosen separately and is often
+// smaller or bigger than the primary's. (An index, by contrast, reaches the
+// replicas: see addDatabaseIndex.ts.)
 
 import { database, DatabaseConfigSchema } from "../components/database.ts";
 import type { SimState } from "../simulation/state.ts";

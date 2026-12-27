@@ -35,6 +35,14 @@ export function carries(edge: ClassEdge, c: RequestClass): boolean {
   return edge.classes === undefined || edge.classes.includes(c);
 }
 
+/**
+ * Whether the edge carries every class: a missing `classes`, or a list that
+ * names them all (`["read", "write"]` means the same as no list).
+ */
+export function carriesEveryClass(edge: ClassEdge): boolean {
+  return REQUEST_CLASSES.every((c) => carries(edge, c));
+}
+
 /** A node with outgoing edges but none that carries `missing`. */
 export interface ClassGap {
   readonly node: string;
@@ -67,8 +75,8 @@ export function classGapMessage(gap: ClassGap): string {
  * read requests, so the new node would have no edge for write requests`.
  */
 export function insertOnLimitedEdgeError(edge: ClassEdge): string | undefined {
+  if (edge.classes === undefined || carriesEveryClass(edge)) return undefined;
   const missing = REQUEST_CLASSES.filter((c) => !carries(edge, c));
-  if (edge.classes === undefined || missing.length === 0) return undefined;
   return (
     `cannot put a node on edge ${edge.from} -> ${edge.to}: it carries only ${edge.classes.join(" and ")} requests, ` +
     `so the new node would have no edge for ${missing.join(" or ")} requests`

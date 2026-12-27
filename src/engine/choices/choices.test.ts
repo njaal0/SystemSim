@@ -4,17 +4,20 @@ import { MAX_SERVERS } from "../scenario/limits.ts";
 import { loadScenario } from "../scenario/load.ts";
 import { step } from "../session.ts";
 import { createSimulation } from "../simulation/create.ts";
+import { applyOperations } from "../simulation/operations.ts";
+import { retriesDue } from "../simulation/retries.ts";
 import type { SimState } from "../simulation/state.ts";
 import { addAppServer } from "./addAppServer.ts";
 import { addCache } from "./addCache.ts";
 import { addDatabaseIndex } from "./addDatabaseIndex.ts";
+import { addReadReplica } from "./addReadReplica.ts";
 import { choiceIds, getChoice } from "./registry.ts";
 import { firstNodeOfType } from "./targets.ts";
 import { CHOICE_TUNING } from "./tuning.ts";
 import { upgradeDatabase } from "./upgradeDatabase.ts";
 
 type Nodes = Array<{ id: string; type: string; config: Record<string, unknown> }>;
-type Edges = Array<{ from: string; to: string; retries?: number }>;
+type Edges = Array<{ from: string; to: string; retries?: number; classes?: Array<"read" | "write"> }>;
 
 const SHOP_NODES: Nodes = [
   { id: "lb", type: "loadBalancer", config: {} },
@@ -60,8 +63,8 @@ function choose(state: SimState, choiceId: string): SimState {
 }
 
 describe("choices registry", () => {
-  it("has the four first-version choices, each under its own id", () => {
-    expect(choiceIds()).toEqual(["addAppServer", "upgradeDatabase", "addDatabaseIndex", "addCache"]);
+  it("has the five choices, each under its own id", () => {
+    expect(choiceIds()).toEqual(["addAppServer", "upgradeDatabase", "addDatabaseIndex", "addCache", "addReadReplica"]);
     for (const id of choiceIds()) {
       const choice = getChoice(id);
       expect(choice?.id).toBe(id);
@@ -105,7 +108,7 @@ describe("choice targets", () => {
 
   it("a choice with no target node is unavailable and produces no operations", () => {
     const state = sim(SHOP_NODES.slice(0, 2), SHOP_EDGES.slice(0, 1));
-    for (const choice of [upgradeDatabase, addDatabaseIndex, addCache]) {
+    for (const choice of [upgradeDatabase, addDatabaseIndex, addCache, addReadReplica]) {
       expect(choice.isAvailable(state)).toBe(false);
       expect(choice.operations(state)).toEqual([]);
     }
@@ -193,6 +196,35 @@ describe("addDatabaseIndex", () => {
     expect(addDatabaseIndex.isAvailable(indexed)).toBe(false);
   });
 
+  it("indexes a read replica too, scaling the replica's own numbers", () => {
+    const replicated = choose(sim(), "addReadReplica");
+    expect(addDatabaseIndex.operations(replicated)).toEqual([
+      { op: "setConfig", node: "db", patch: { serviceTimeMs: { read: 2, write: 15 * 1.15 }, storageGb: 100 * 1.3 } },
+      { op: "setConfig", node: "replica", patch: { serviceTimeMs: { read: 2, write: 15 * 1.15 }, storageGb: 100 * 1.3 } },
+    ]);
+    // Through step: the replica ends up as fast as one copied from an indexed database.
+    const indexed = choose(replicated, "addDatabaseIndex");
+    expect(firstNodeOfType(indexed, "readReplica")?.config).toEqual({
+      cores: 4,
+      serviceTimeMs: { read: 2, write: 15 * 1.15 },
+      timeoutMs: 5000,
+      storageGb: 130,
+    });
+  });
+
+  it("uses each replica's own service times and storage, which may differ from the database's", () => {
+    const nodes: Nodes = [
+      ...SHOP_NODES,
+      { id: "replica", type: "readReplica", config: { cores: 2, serviceTimeMs: { read: 12, write: 20 }, storageGb: 50 } },
+    ];
+    const state = sim(nodes, [...SHOP_EDGES, { from: "app", to: "replica", classes: ["read"] }]);
+    expect(addDatabaseIndex.operations(state)[1]).toEqual({
+      op: "setConfig",
+      node: "replica",
+      patch: { serviceTimeMs: { read: 3, write: 20 * 1.15 }, storageGb: 50 * 1.3 },
+    });
+  });
+
   it("notes slower writes and extra storage", () => {
     expect(addDatabaseIndex.notes).toEqual([
       "Every write must also update the index, so writes get slightly slower.",
@@ -237,5 +269,171 @@ describe("addCache", () => {
       "Users may see stale data for up to the cache's expiry time.",
       "If the cache fails, the database takes the full load again.",
     ]);
+  });
+});
+
+/** The edges as `from->to:retries`, with `[classes]` for an edge limited to some classes. */
+function edgeList(state: SimState): string[] {
+  return state.edges.map((e) => `${e.from}->${e.to}:${e.retries}${e.classes === undefined ? "" : `[${e.classes.join(",")}]`}`);
+}
+
+describe("addReadReplica", () => {
+  it("is one addNode of a replica as big as the database, with a reads-only edge copying app -> db's retries", () => {
+    expect(addReadReplica.operations(sim())).toEqual([
+      {
+        op: "addNode",
+        node: {
+          id: "replica",
+          type: "readReplica",
+          config: { cores: 4, serviceTimeMs: { read: 8, write: 15 }, timeoutMs: 5000, storageGb: 100 },
+        },
+        edges: [{ from: "app", to: "replica", retries: 2, classes: ["read"] }],
+      },
+    ]);
+  });
+
+  it("really adds the replica, which takes half the reads and none of the writes", () => {
+    const state = choose(sim(), "addReadReplica");
+    expect(state.nodes.map((n) => `${n.id}:${n.type}`)).toEqual([
+      "lb:loadBalancer",
+      "app:appServer",
+      "db:database",
+      "replica:readReplica",
+    ]);
+    expect(edgeList(state)).toEqual(["lb->app:0", "app->db:2", "app->replica:2[read]"]);
+    // 90% reads: the replica gets half the reads the app sends on, the
+    // database the other half and every write.
+    const { metrics } = step(state);
+    const sent = metrics.nodes["app"]!.forwardedRps;
+    expect(sent).toBeGreaterThan(0);
+    expect(metrics.nodes["replica"]?.arrivalsRps).toBeCloseTo(0.45 * sent, 6);
+    expect(metrics.nodes["db"]?.arrivalsRps).toBeCloseTo(0.55 * sent, 6);
+  });
+
+  it("copies the database as it is when chosen, e.g. after an index", () => {
+    const indexed = choose(sim(), "addDatabaseIndex");
+    const [operation] = addReadReplica.operations(indexed);
+    expect(operation?.op === "addNode" && operation.node.config).toEqual({
+      cores: 4,
+      serviceTimeMs: { read: 2, write: 15 * 1.15 },
+      timeoutMs: 5000,
+      storageGb: 130,
+    });
+  });
+
+  it("costs as much as a second database of the same size", () => {
+    const cost = (s: SimState) => step(s).metrics.monthlyCostUsd;
+    const base = sim();
+    const dbCost = 30 + 40 * 4 + 0.2 * 100;
+    expect(cost(choose(base, "addReadReplica")) - cost(base)).toBeCloseTo(dbCost, 9);
+  });
+
+  it("is unavailable once there is a replica, or without an edge into the database for every class", () => {
+    expect(addReadReplica.isAvailable(sim())).toBe(true);
+    expect(addReadReplica.isAvailable(choose(sim(), "addReadReplica"))).toBe(false);
+    // A database nobody calls.
+    expect(addReadReplica.isAvailable(sim(SHOP_NODES, SHOP_EDGES.slice(0, 1)))).toBe(false);
+  });
+
+  it("treats an edge whose classes list every class as one that carries every class", () => {
+    const state = sim(SHOP_NODES, [
+      { from: "lb", to: "app" },
+      { from: "app", to: "db", retries: 2, classes: ["read", "write"] },
+    ]);
+    expect(addReadReplica.isAvailable(state)).toBe(true);
+    expect(addReadReplica.operations(state)[0]).toMatchObject({
+      edges: [{ from: "app", to: "replica", retries: 2, classes: ["read"] }],
+    });
+  });
+
+  it("feeds the replica from the first edge into the database, e.g. the cache in front of it", () => {
+    const cached = choose(sim(), "addCache");
+    expect(addReadReplica.operations(cached)[0]).toMatchObject({
+      edges: [{ from: "cache", to: "replica", retries: 2, classes: ["read"] }],
+    });
+  });
+
+  it("skips edges into the database that are limited to some classes, when picking the upstream node", () => {
+    const nodes: Nodes = [...SHOP_NODES, { id: "jobs", type: "appServer", config: {} }];
+    // jobs sends only reads to the db; its edge comes before app's.
+    const edges: Edges = [
+      { from: "lb", to: "jobs" },
+      { from: "lb", to: "app" },
+      { from: "jobs", to: "db", classes: ["read"] },
+      { from: "jobs", to: "app", classes: ["write"] },
+      { from: "app", to: "db", retries: 2 },
+    ];
+    expect(addReadReplica.operations(sim(nodes, edges))[0]).toMatchObject({
+      edges: [{ from: "app", to: "replica", retries: 2, classes: ["read"] }],
+    });
+  });
+
+  it("picks an unused node id", () => {
+    const nodes: Nodes = [...SHOP_NODES, { id: "replica", type: "loadBalancer", config: {} }];
+    const state = sim(nodes, [...SHOP_EDGES, { from: "lb", to: "replica" }]);
+    const [operation] = addReadReplica.operations(state);
+    expect(operation?.op === "addNode" && operation.node.id).toBe("replica-2");
+  });
+
+  it("notes replication lag, the cost and that writes still go to one database", () => {
+    expect(addReadReplica.notes).toEqual([
+      "The copy runs slightly behind the database, so a product page can show a slightly old stock count or price for a moment.",
+      "It is as big as the database is now, and costs as much.",
+      "Every order still goes to the one database, so it does not help with writes.",
+    ]);
+  });
+});
+
+describe("addCache after addReadReplica", () => {
+  it("puts the cache in front of both databases, in one all-or-nothing list", () => {
+    const replicated = choose(sim(), "addReadReplica");
+    expect(addCache.operations(replicated)).toEqual([
+      { op: "insertNode", node: { id: "cache", type: "cache", config: { startWarm: false } }, from: "app", to: "db" },
+      { op: "removeEdge", from: "app", to: "replica" },
+      { op: "addEdge", from: "cache", to: "replica", retries: 2, classes: ["read"] },
+    ]);
+  });
+
+  it("gives app -> cache -> db and cache -(read)-> replica, and the next step runs", () => {
+    const cached = choose(choose(sim(), "addReadReplica"), "addCache");
+    expect(edgeList(cached)).toEqual(["lb->app:0", "app->cache:0", "cache->db:2", "cache->replica:2[read]"]);
+    const { metrics } = step(cached);
+    expect(metrics.events.filter((e) => e.kind === "rejected")).toEqual([]);
+    // Every read miss is shared equally; every write goes to the database.
+    const cache = metrics.nodes["cache"]!;
+    const replica = metrics.nodes["replica"]!;
+    const db = metrics.nodes["db"]!;
+    expect(replica.arrivalsRps).toBeGreaterThan(0);
+    expect(db.arrivalsRps + replica.arrivalsRps).toBeCloseTo(cache.forwardedRps, 6);
+    // Writes are 10% of what the cache accepts.
+    expect(db.arrivalsRps - replica.arrivalsRps).toBeCloseTo(0.1 * cache.servedRps, 6);
+  });
+
+  it("loses only the retries in flight on app -> replica (step.ts counts them as failures)", () => {
+    const replicated = choose(sim(), "addReadReplica");
+    const appToReplica = replicated.edges.find((e) => e.from === "app" && e.to === "replica")!;
+    const applied = applyOperations(replicated, addCache.operations(replicated));
+    if (!applied.ok) throw new Error(JSON.stringify(applied.errors));
+    expect(applied.lostRetries).toEqual(retriesDue(appToReplica));
+    // A healthy replica fails almost nothing (a few random timeouts), so almost nothing is lost.
+    expect(applied.lostRetries.read + applied.lostRetries.write).toBeLessThan(1e-3);
+  });
+
+  it("reports retries in flight on app -> replica as failed requests when the replica is overloaded", () => {
+    // 1 core at 100 ms a read: far too small for 90 reads per second.
+    const slow = withConfig("db", { cores: 1, serviceTimeMs: { read: 100, write: 100 }, timeoutMs: 500 });
+    let state = choose(slow, "addReadReplica");
+    for (let i = 0; i < 20; i++) state = step(state).state;
+    const due = retriesDue(state.edges.find((e) => e.to === "replica")!);
+    const lost = due.read + due.write;
+    expect(lost).toBeGreaterThan(1);
+
+    const { metrics, state: next } = step(state, [{ type: "choose", choiceId: "addCache" }]);
+    expect(edgeList(next)).toContain("cache->replica:2[read]");
+    expect(metrics.events).toContainEqual({
+      kind: "note",
+      text: expect.stringContaining(`${lost.toFixed(1)} requests per second that were waiting to be retried failed`) as unknown,
+    });
+    expect(metrics.failedRps).toBeGreaterThanOrEqual(lost);
   });
 });

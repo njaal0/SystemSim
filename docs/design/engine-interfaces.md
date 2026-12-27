@@ -96,7 +96,7 @@ interface ComponentType<Config, State> {
 }
 ```
 
-What each first-version component does:
+What each component type does:
 
 | Type | Behaviour |
 |---|---|
@@ -104,6 +104,7 @@ What each first-version component does:
 | `appServer` | M/M/c queue with `servers` instances. Applies timeouts. (Retries belong to edges, not to components: see `retries` in section 1.) |
 | `cache` | Serves everything it accepts. Read hits (`hitRate × reads`, scaled down by warmth and the write share) end at the cache; misses and all writes are forwarded. Writes invalidate entries, which lowers the hit rate when the load is write-heavy. When the cache goes down it is bypassed: everything arriving or queued counts as served and is forwarded, nothing fails, and the hit rate drops to 0. When it comes back, it starts cold and warms up gradually. |
 | `database` | M/M/c queue with `cores`, and separate service times for reads and writes. An index lowers read time, raises write time and uses more storage (`storageGb`, which adds to the illustrative cost). A bigger server means more cores (the service times stay the same). |
+| `readReplica` | A copy of the database: the database's config, queue model and illustrative price under another type name and the label "Read replica". The graph decides what reaches it (the `addReadReplica` choice connects it with a reads-only edge); writes that did reach it would be served as the database serves them. Simplifications: applying the primary's writes costs it nothing, and there is no replication lag in the numbers (the choice states lag as a written note). |
 
 ## 3. Operations, incidents and choices
 
@@ -139,7 +140,7 @@ interface Choice extends ChoiceRecipe {  // engine/choices/types.ts
 
 - **Incidents** are operations scheduled at a given tick. They are applied at the start of that tick, before the flow, in file order, and each emits an `incident` event with its label. At load, the scenario schema replays their graph changes and `createSimulation` replays them on a scratch copy and validates every resulting config, e.g. `incidents[0].operations[1].patch.cores`. The load-time replay reports every problem; at run time each incident is all or nothing.
 - **Incidents are validated without choices.** At load the user's choices are unknown, so incidents are checked against the scenario as written. An incident that conflicts with an earlier choice (e.g. `removeEdge app→db` after the user inserted a cache on that edge) is rejected at run time with a `rejected` event; it never throws.
-- **Choices** are recipes that turn into operations, registered in `engine/choices/registry.ts`. The engine only applies operations. A choice acts on the first node of the component type it needs, in declaration order. `addCache` is a single `insertNode`.
+- **Choices** are recipes that turn into operations, registered in `engine/choices/registry.ts`. The engine only applies operations. A choice acts on the first node of the component type it needs, in declaration order. `addCache` is an `insertNode` on `app→db`; if the app also has a reads-only edge to a read replica, it adds `removeEdge app→replica` and `addEdge cache→replica` (reads only, with the old edge's retries), so the cache sits in front of both. Retries in flight on `app→replica` are lost with that edge (see "Lost retries" below). `addReadReplica` is a single `addNode`: a `readReplica` as big as the database, fed by a reads-only edge from the start of the first edge into the database that carries every class (the app, or the cache in front of the database), with that edge's retries. `addDatabaseIndex` is a `setConfig` on the database plus one on each read replica, each scaling that node's own service times and storage: an index built on the primary is replicated, so "replica, then index" gives the same replica as "index, then replica". `upgradeDatabase` changes the database only, since a replica's server size is chosen separately.
 - **Every operation is validated** against the operation schema when it is applied, whether it comes from a scenario, a saved state or a choice. A malformed one (an unknown `op`, edge retries above 5, ...) is rejected, never thrown.
 - **No duplicate edges.** The same `from→to` may appear at most once, in the architecture and after any `addNode`, `addEdge` or `insertNode`, so `removeEdge` removes at most one edge. `addEdge` also rejects unknown nodes, an edge into the entry node and cycles.
 - **Every class routed, per change.** After all of a change's operations are applied, every node with outgoing edges must still have one for each class. This is checked once per incident or choice, not per operation, so a change may remove an edge and then add its replacement.
