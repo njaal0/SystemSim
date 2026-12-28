@@ -66,6 +66,14 @@ function shop(options: Parameters<typeof scenario>[0] = {}): SimState {
   return created.state;
 }
 
+/** What createSimulation reports for the scenario with these incidents; empty when it accepts them. */
+function incidentErrors(incidents: Incident[]) {
+  const loaded = loadScenario(scenario({ incidents }));
+  if (!loaded.ok) throw new Error(JSON.stringify(loaded.errors));
+  const created = createSimulation(loaded.scenario);
+  return created.ok ? [] : created.errors;
+}
+
 function run(state: SimState, ticks: number): { metrics: TickMetrics[]; state: SimState } {
   const metrics: TickMetrics[] = [];
   let current = state;
@@ -388,8 +396,8 @@ describe("addEdge", () => {
       { op: "addEdge", from: "nope", to: "gone" },
       ['from: unknown node "nope"', 'to: unknown node "gone"'],
     ],
-    ["a cycle", { op: "addEdge", from: "db", to: "app" }, ["the edge would form a cycle"]],
-    ["a loop onto itself", { op: "addEdge", from: "db", to: "db" }, ["the edge would form a cycle"]],
+    ["a cycle", { op: "addEdge", from: "db", to: "app" }, ["the edges would form a cycle"]],
+    ["a loop onto itself", { op: "addEdge", from: "db", to: "db" }, ["the edges would form a cycle"]],
     [
       "an edge into the entry",
       { op: "addEdge", from: "app", to: "lb" },
@@ -407,16 +415,6 @@ describe("addEdge", () => {
     ],
   ])("rejects %s", (_, operation, errors) => {
     expect(rejected(applyOperation(shop(), operation))).toEqual(errors);
-  });
-
-  it("is checked at load in an incident", () => {
-    const loaded = loadScenario(
-      scenario({
-        incidents: [{ atTick: 5, label: "Loop", operations: [{ op: "addEdge", from: "replica", to: "app" }] }],
-      }),
-    );
-    expect(loaded.ok).toBe(false);
-    if (!loaded.ok) expect(loaded.errors.map((e) => e.path)).toContain("incidents[0].operations[0]");
   });
 });
 
@@ -465,13 +463,9 @@ describe("insertNode: classes", () => {
   });
 
   it("rejects it at load in an incident", () => {
-    const loaded = loadScenario(
-      scenario({ incidents: [{ atTick: 5, label: "Cache", operations: [INSERT_CACHE_ON_REPLICA_EDGE] }] }),
-    );
-    expect(loaded.ok).toBe(false);
-    if (!loaded.ok) {
-      expect(loaded.errors).toEqual([{ path: "incidents[0].operations[0]", message: NO_NODE_ON_REPLICA_EDGE }]);
-    }
+    expect(incidentErrors([{ atTick: 5, label: "Cache", operations: [INSERT_CACHE_ON_REPLICA_EDGE] }])).toEqual([
+      { path: "incidents[0].operations[0]", message: NO_NODE_ON_REPLICA_EDGE },
+    ]);
   });
 
   it("accepts an edge whose classes list every class, and leaves classes out on the new edges", () => {
@@ -530,32 +524,24 @@ describe("graph check: every node with outgoing edges routes every class", () =>
     expect(loaded.ok).toBe(true);
   });
 
-  it("rejects an incident that leaves a node without an edge for some class", () => {
-    const loaded = loadScenario(
-      scenario({
-        incidents: [{ atTick: 5, label: "Cut", operations: [{ op: "removeEdge", from: "app", to: "db" }] }],
-      }),
-    );
-    expect(loaded.ok).toBe(false);
-    if (!loaded.ok) expect(loaded.errors).toEqual([{ path: "incidents[0]", message: APP_HAS_NO_WRITE_EDGE }]);
+  it("rejects an incident that leaves a node without an edge for some class, once", () => {
+    const cache = { id: "cache", type: "cache", config: {} };
+    const cut: Incident = {
+      atTick: 5,
+      label: "Cut",
+      operations: [{ op: "addNode", node: cache, edges: [] }, { op: "removeEdge", from: "app", to: "db" }],
+    };
+    // Uses the node added by the incident with the gap, so it must not be reported as unknown.
+    const later: Incident = { atTick: 6, label: "Later", operations: [{ op: "setHealth", node: "cache", health: "down" }] };
+    expect(incidentErrors([cut, later])).toEqual([{ path: "incidents[0]", message: APP_HAS_NO_WRITE_EDGE }]);
   });
 
   it("checks an incident as a whole, so it may pass through a gap on its way", () => {
-    const loaded = loadScenario(
-      scenario({
-        incidents: [
-          {
-            atTick: 5,
-            label: "Rewire",
-            operations: [
-              { op: "removeEdge", from: "app", to: "db" },
-              { op: "addEdge", from: "app", to: "db", retries: 1 },
-            ],
-          },
-        ],
-      }),
-    );
-    expect(loaded.ok).toBe(true);
+    const operations: Operation[] = [
+      { op: "removeEdge", from: "app", to: "db" },
+      { op: "addEdge", from: "app", to: "db", retries: 1 },
+    ];
+    expect(incidentErrors([{ atTick: 5, label: "Rewire", operations }])).toEqual([]);
   });
 
   it("rejects a change that leaves a gap, all or nothing", () => {
@@ -671,10 +657,7 @@ describe("graph check: the class that is missing", () => {
 });
 
 describe("addEdge in an incident, at load", () => {
-  const errorsFor = (operations: Operation[]) => {
-    const loaded = loadScenario(scenario({ incidents: [{ atTick: 5, label: "Change", operations }] }));
-    return loaded.ok ? [] : loaded.errors;
-  };
+  const errorsFor = (operations: Operation[]) => incidentErrors([{ atTick: 5, label: "Change", operations }]);
 
   it("rejects a duplicate edge", () => {
     expect(errorsFor([{ op: "addEdge", from: "app", to: "db" }])).toEqual([

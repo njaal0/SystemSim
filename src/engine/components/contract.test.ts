@@ -80,9 +80,8 @@ describe.each(CASES)("component contract: %s %j", (name, input) => {
   const step = (arrivals: Rates, health: ComponentHealth = UP, state: unknown = initial) =>
     component.step({ config, state, health, arrivals, tickSeconds: 1 });
 
-  it("has a matching type name and a label", () => {
+  it("has a matching type name", () => {
     expect(component.type).toBe(name);
-    expect(component.label.length).toBeGreaterThan(0);
   });
 
   it("gives finite outputs for zero arrivals", () => {

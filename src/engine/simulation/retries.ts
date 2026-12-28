@@ -29,9 +29,8 @@
 // per class, not which upstream sent it. We assume the node fails the same
 // share of every stream arriving there this tick (see `failedShare`).
 
-import { ZERO_RATES } from "../components/rates.ts";
+import { multiplyRates, sumRates, ZERO_RATES } from "../components/rates.ts";
 import type { Rates } from "../components/types.ts";
-import { multiplyRates, sumRates } from "./rates.ts";
 import type { EdgeState } from "./state.ts";
 
 /**

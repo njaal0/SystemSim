@@ -26,7 +26,7 @@
 import { positiveOrZero } from "../components/rates.ts";
 
 /** One path's latency and how much traffic it carries. */
-export interface WeightedLatency {
+interface WeightedLatency {
   /** Completed requests per second on the path (any non-negative unit works). */
   readonly weight: number;
   readonly p50Ms: number;
@@ -37,7 +37,7 @@ export interface WeightedLatency {
  * A fitted shifted exponential. `rate` is per ms; Infinity means a point
  * mass at `shiftMs` (every request takes exactly that long).
  */
-export interface ShiftedExponential {
+interface ShiftedExponential {
   readonly shiftMs: number;
   readonly rate: number;
 }

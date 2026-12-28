@@ -4,13 +4,7 @@ import * as engine from "./index.ts";
 
 describe("engine entry point", () => {
   it("exports only the public runtime surface", () => {
-    expect(Object.keys(engine).sort()).toEqual([
-      "CURRENT_FORMAT_VERSION",
-      "MAX_ACTIONS_PER_STEP",
-      "MAX_TICKS_PER_STEP",
-      "handle",
-      "loadScenario",
-    ]);
+    expect(Object.keys(engine).sort()).toEqual(["MAX_ACTIONS_PER_STEP", "MAX_TICKS_PER_STEP", "handle"]);
   });
 
   it("loads a scenario through handle", () => {

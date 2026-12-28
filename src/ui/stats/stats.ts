@@ -22,7 +22,7 @@ import { hasCompleted, hasFinished } from "../metricsRules.ts";
 
 export type StatId = "latency" | "errorRate" | "throughput" | "cost";
 
-export type StatStatus = "normal" | "warning";
+type StatStatus = "normal" | "warning";
 
 export interface StatTile {
   readonly id: StatId;

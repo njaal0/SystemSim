@@ -1,8 +1,6 @@
 // The public way to turn untrusted JSON into a validated Scenario.
 
-import type { core } from "zod";
-
-import { describeError, formatPath, type ScenarioError } from "./errors.ts";
+import { describeError, issueToErrors, type ScenarioError } from "./errors.ts";
 import { migrateToCurrent } from "./migrate.ts";
 import { ScenarioSchema, type Scenario } from "./schema.ts";
 
@@ -12,8 +10,9 @@ export type LoadScenarioResult =
 
 /**
  * Migrates `input` to the current format version and validates it, including
- * the graph checks. Never throws: every problem comes back in `errors` with a
- * readable path.
+ * the graph checks. What the incidents do to the graph, and every node's
+ * config, is checked by createSimulation (simulation/create.ts). Never throws:
+ * every problem comes back in `errors` with a readable path.
  */
 export function loadScenario(input: unknown): LoadScenarioResult {
   // The checks below are written not to throw, but `input` is untrusted and
@@ -27,22 +26,10 @@ export function loadScenario(input: unknown): LoadScenarioResult {
 
     const parsed = ScenarioSchema.safeParse(migrated.data);
     if (!parsed.success) {
-      return { ok: false, errors: parsed.error.issues.flatMap(toScenarioErrors) };
+      return { ok: false, errors: parsed.error.issues.flatMap(issueToErrors) };
     }
     return { ok: true, scenario: parsed.data };
   } catch (e) {
     return { ok: false, errors: [{ path: "", message: "could not load scenario: " + describeError(e) }] };
   }
-}
-
-/**
- * Turns one zod issue into our error format. An unknown key is reported at
- * the key itself (`titel: unknown field`) rather than at its parent object,
- * so the path points straight at the typo.
- */
-function toScenarioErrors(issue: core.$ZodIssue): ScenarioError[] {
-  if (issue.code === "unrecognized_keys") {
-    return issue.keys.map((key) => ({ path: formatPath([...issue.path, key]), message: "unknown field" }));
-  }
-  return [{ path: formatPath(issue.path), message: issue.message }];
 }

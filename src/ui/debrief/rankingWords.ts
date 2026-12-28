@@ -5,7 +5,7 @@
 // a verdict. "Worst" is listed too: the debrief says "highest p99", a
 // measurement, rather than "worst p99", which reads as a judgement.
 
-export const RANKING_WORDS = [
+const RANKING_WORDS = [
   "better",
   "worse",
   "best",

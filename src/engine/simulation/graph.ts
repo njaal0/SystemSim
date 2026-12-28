@@ -53,9 +53,9 @@ export function topologicalOrder(nodeIds: readonly string[], edges: readonly Edg
  * What `step` needs to know about the graph in one tick, worked out once at
  * the start of the tick from the nodes and edges alone. Nothing here is
  * stored in the simulation state, so it can never go stale when the graph
- * changes (task 7: operations add and remove nodes and edges).
+ * changes.
  */
-export interface TickGraph<E extends EdgeEnds> {
+interface TickGraph<E extends EdgeEnds> {
   /** Node ids in evaluation order. */
   readonly order: readonly string[];
   /** Node id → its index in the node list. */
@@ -67,7 +67,7 @@ export interface TickGraph<E extends EdgeEnds> {
 }
 
 /** An edge and its index in the edge list. */
-export interface EdgeRef<E extends EdgeEnds> {
+interface EdgeRef<E extends EdgeEnds> {
   readonly index: number;
   readonly edge: E;
 }
@@ -86,7 +86,7 @@ export function tickGraph<E extends ClassEdge>(nodeIds: readonly string[], edges
   const outEdges = new Map<string, EdgeRef<E>[]>();
   const inEdges = new Map<string, EdgeRef<E>[]>();
   nodeIds.forEach((id, i) => {
-    if (indexById.has(id)) throw corrupt(`two nodes have the id "${id}"`);
+    if (indexById.has(id)) throw corruptState(`two nodes have the id "${id}"`);
     indexById.set(id, i);
     outEdges.set(id, []);
     inEdges.set(id, []);
@@ -96,7 +96,7 @@ export function tickGraph<E extends ClassEdge>(nodeIds: readonly string[], edges
     const out = outEdges.get(edge.from);
     const into = inEdges.get(edge.to);
     if (out === undefined || into === undefined) {
-      throw corrupt(`edge ${edge.from} -> ${edge.to} names a node that does not exist`);
+      throw corruptState(`edge ${edge.from} -> ${edge.to} names a node that does not exist`);
     }
     out.push({ index, edge });
     into.push({ index, edge });
@@ -107,13 +107,14 @@ export function tickGraph<E extends ClassEdge>(nodeIds: readonly string[], edges
     order = topologicalOrder(nodeIds, edges);
   } catch {
     // The ends were checked above, so a cycle is the only way to get here.
-    throw corrupt("the edges form a cycle");
+    throw corruptState("the edges form a cycle");
   }
   const gap = findClassGap(edges);
-  if (gap !== undefined) throw corrupt(classGapMessage(gap));
+  if (gap !== undefined) throw corruptState(classGapMessage(gap));
   return { order, indexById, outEdges, inEdges };
 }
 
-function corrupt(problem: string): Error {
+/** The error for a state the engine could not have made itself. */
+export function corruptState(problem: string): Error {
   return new Error(`corrupt simulation state: ${problem}`);
 }

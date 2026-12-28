@@ -20,7 +20,8 @@
 //
 // What is checked and what is trusted:
 // - Commands are untrusted and checked in full against CommandSchema (the
-//   scenario in `load` is checked by loadScenario).
+//   scenario in `load` is checked by loadScenario, and its configs, incidents
+//   and choices by createSimulation).
 // - The EngineState passed back in is mostly trusted: it is normally the one
 //   `handle` returned. Before `step` and `reset`, assertEngineState checks only
 //   that `scenario` is present and that `tick` and `durationTicks` of
@@ -57,7 +58,7 @@ export const MAX_ACTIONS_PER_STEP = 32;
 
 /** Commands are untrusted (they may come from a worker message), so each is checked against this schema. */
 const CommandSchema = z.discriminatedUnion("type", [
-  /** Load a scenario from untrusted JSON; loadScenario validates it. */
+  /** Load a scenario from untrusted JSON; loadScenario and createSimulation validate it. */
   z.strictObject({ type: z.literal("load"), scenario: z.unknown() }),
   /** Run 1 to MAX_TICKS_PER_STEP ticks. The actions apply on the first tick only. */
   z.strictObject({

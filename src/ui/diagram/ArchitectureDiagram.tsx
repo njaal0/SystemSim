@@ -51,7 +51,7 @@ import {
   layoutGraph,
 } from "./layout.ts";
 
-export interface ArchitectureDiagramProps {
+interface ArchitectureDiagramProps {
   /** The current simulation state: supplies the nodes, edges, entry and (before any tick) each node's health. */
   readonly state: SimState;
   /**

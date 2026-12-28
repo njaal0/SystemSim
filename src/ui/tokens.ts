@@ -89,7 +89,7 @@ const light: Record<ColourToken, string> = {
 };
 
 export type Theme = "dark" | "light";
-export type Palette = Readonly<Record<ColourToken, string>>;
+type Palette = Readonly<Record<ColourToken, string>>;
 
 export const themes: Readonly<Record<Theme, Palette>> = { dark, light };
 

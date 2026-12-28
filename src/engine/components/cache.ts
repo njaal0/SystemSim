@@ -43,7 +43,7 @@ import { z } from "zod";
 import { fixedLatencyQueueTick, latencyBelowTimeout } from "./fixedLatencyQueue.ts";
 import { healthEffect } from "./health.ts";
 import { cleanQueueState, EMPTY_QUEUE, type QueueState } from "./mixedQueue.ts";
-import { clampUnit, cleanRates, positiveOrZero, splitRate, ZERO_RATES } from "./rates.ts";
+import { addRates, clampUnit, cleanRates, positiveOrZero, splitRate, ZERO_RATES } from "./rates.ts";
 import type { ComponentStepResult, ComponentType, Rates } from "./types.ts";
 
 // ILLUSTRATIVE costs, not real prices. They only make choices comparable.
@@ -96,7 +96,6 @@ export function cacheWarmth(state: unknown): number {
 
 export const cache: ComponentType<CacheConfig, CacheState> = {
   type: "cache",
-  label: "Cache",
   configSchema: CacheConfigSchema,
 
   initialState: (config) => ({ ...EMPTY_QUEUE, warmth: config.startWarm ? 1 : 0 }),
@@ -151,7 +150,7 @@ function cleanCacheState(state: CacheState): CacheState {
 function bypassed(state: CacheState, arrivals: Rates, tickSeconds: number): ComponentStepResult<CacheState> {
   const seconds = positiveOrZero(tickSeconds) || 1;
   const queued = splitRate(state.backlog / seconds, state.backlogReadShare);
-  const passedOn: Rates = { read: arrivals.read + queued.read, write: arrivals.write + queued.write };
+  const passedOn = addRates(arrivals, queued);
   return {
     state: { backlog: 0, backlogReadShare: state.backlogReadShare, warmth: 0 },
     served: passedOn,

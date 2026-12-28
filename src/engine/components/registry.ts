@@ -4,9 +4,7 @@
 // REGISTRY below. The simulation core looks types up here by name and never
 // refers to a specific type.
 
-import type { core } from "zod";
-
-import { describeError, formatPath } from "../scenario/errors.ts";
+import { describeError, issueToErrors, type ScenarioError } from "../scenario/errors.ts";
 import { appServer } from "./appServer.ts";
 import { cache } from "./cache.ts";
 import { database } from "./database.ts";
@@ -23,7 +21,6 @@ import type { ComponentStepInput, ComponentStepResult, ComponentType } from "./t
  */
 export interface AnyComponentType {
   readonly type: string;
-  readonly label: string;
   /** Validates a raw config. Prefer `parseComponentConfig`, which never throws. */
   readonly configSchema: ComponentType<unknown, unknown>["configSchema"];
   initialState(config: unknown): unknown;
@@ -46,7 +43,6 @@ export interface AnyComponentType {
 function erase<Config, State>(component: ComponentType<Config, State>): AnyComponentType {
   return {
     type: component.type,
-    label: component.label,
     configSchema: component.configSchema,
     initialState: (config) => component.initialState(config as Config),
     step: (input) =>
@@ -78,16 +74,9 @@ export function getComponentType(type: string): AnyComponentType | undefined {
   return Object.hasOwn(REGISTRY, type) ? REGISTRY[type] : undefined;
 }
 
-/** One problem with a node config, e.g. `{ path: "serviceTimeMs.read", message: "..." }`. */
-export interface ComponentConfigError {
-  /** Where in the config the problem is, in dot and bracket notation. Empty for the whole config. */
-  path: string;
-  message: string;
-}
-
-export type ParseComponentConfigResult =
+type ParseComponentConfigResult =
   | { ok: true; config: unknown }
-  | { ok: false; errors: ComponentConfigError[] };
+  | { ok: false; errors: ScenarioError[] };
 
 /**
  * Validates a raw node config against its type's schema and fills in
@@ -104,18 +93,10 @@ export function parseComponentConfig(type: string, rawConfig: unknown): ParseCom
   try {
     const parsed = component.configSchema.safeParse(rawConfig);
     if (!parsed.success) {
-      return { ok: false, errors: parsed.error.issues.flatMap(toConfigErrors) };
+      return { ok: false, errors: parsed.error.issues.flatMap(issueToErrors) };
     }
     return { ok: true, config: parsed.data };
   } catch (e) {
     return { ok: false, errors: [{ path: "", message: "could not read config: " + describeError(e) }] };
   }
-}
-
-/** Reports an unknown key at the key itself, so the path points at the typo. */
-function toConfigErrors(issue: core.$ZodIssue): ComponentConfigError[] {
-  if (issue.code === "unrecognized_keys") {
-    return issue.keys.map((key) => ({ path: formatPath([...issue.path, key]), message: "unknown field" }));
-  }
-  return [{ path: formatPath(issue.path), message: issue.message }];
 }

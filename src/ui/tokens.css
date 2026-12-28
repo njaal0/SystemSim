@@ -36,7 +36,6 @@
   /* On a dark page a shadow barely shows, so panels have none: their 1 px
      borders do the separating, as in a console. The dialog, which floats
      above the page, keeps a strong black one. */
-  --shadow-sm: 0 1px 2px rgb(0 0 0 / 30%);
   --shadow-panel: none;
   --shadow-dialog: 0 1px 2px rgb(0 0 0 / 30%), 0 8px 24px rgb(0 0 0 / 40%);
   /* Behind a modal dialog (the run summary). */
@@ -66,7 +65,6 @@
   --colour-chart-vermillion: #d55e00;
 
   /* Shadows are a tint of the light text colour (#1f2328). */
-  --shadow-sm: 0 1px 2px rgb(31 35 40 / 6%);
   --shadow-panel: 0 1px 2px rgb(31 35 40 / 4%);
   --shadow-dialog: 0 1px 2px rgb(31 35 40 / 6%), 0 8px 24px rgb(31 35 40 / 12%);
   /* Behind a modal dialog (the run summary): the same tint, see-through. */

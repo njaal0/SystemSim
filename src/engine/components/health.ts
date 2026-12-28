@@ -9,7 +9,7 @@
 
 import type { ComponentHealth } from "./types.ts";
 
-export interface HealthEffect {
+interface HealthEffect {
   /** False when the node has no capacity at all. */
   readonly available: boolean;
   /** Multiply service times (and fixed latencies) by this. 1 when up. */

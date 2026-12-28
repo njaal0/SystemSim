@@ -15,6 +15,7 @@ import {
   MAX_ROUTES,
   MAX_USERS,
 } from "./limits.ts";
+import { createSimulation } from "../simulation/create.ts";
 import { loadScenario, type LoadScenarioResult } from "./load.ts";
 
 const ROUTE_MESSAGE =
@@ -65,6 +66,14 @@ function scenario(graph: { nodes: unknown[]; edges: unknown[] }) {
 function errorsOf(result: LoadScenarioResult): string[] {
   if (result.ok) throw new Error("expected the scenario to be rejected");
   return result.errors.map(formatScenarioError);
+}
+
+/** The errors from replaying a loaded scenario's incidents, which createSimulation does. */
+function incidentErrorsOf(input: unknown): string[] {
+  const loaded = loadScenario(input);
+  if (!loaded.ok) throw new Error(JSON.stringify(loaded.errors));
+  const created = createSimulation(loaded.scenario);
+  return created.ok ? [] : created.errors.map(formatScenarioError);
 }
 
 /** The largest ladder within MAX_ROUTES: 2^(k+1) - 1 <= MAX_ROUTES. */
@@ -293,7 +302,7 @@ describe("loadScenario: route cap", () => {
     expect(errorsOf(loadScenario(scenario({ nodes, edges: withRetries })))).toEqual([`architecture.edges: ${ROUTE_MESSAGE}`]);
   });
 
-  it("rejects an incident whose addNode would exceed the cap, at that incident", () => {
+  it("rejects an incident whose addNode would exceed the cap, at that operation", () => {
     const k = LARGEST_LADDER;
     const input = {
       ...scenario(ladder(k)),
@@ -312,10 +321,10 @@ describe("loadScenario: route cap", () => {
         },
       ],
     };
-    expect(errorsOf(loadScenario(input))).toEqual([`incidents[1]: ${ROUTE_MESSAGE}`]);
+    expect(incidentErrorsOf(input)).toEqual([`incidents[1].operations[0]: ${ROUTE_MESSAGE}`]);
   });
 
-  it("rejects incidents that grow the graph past MAX_NODES, and stops replaying there", () => {
+  it("rejects incidents that grow the graph past MAX_NODES, from the first node too many", () => {
     const addNode = (i: number) => ({ op: "addNode", node: { id: `x${i}`, type: "appServer", config: {} }, edges: [] });
     const input = {
       ...scenario(ladder(1)),
@@ -331,9 +340,9 @@ describe("loadScenario: route cap", () => {
     expect(at).toBeLessThan(2 * MAX_OPERATIONS_PER_INCIDENT);
     const incident = Math.floor(at / MAX_OPERATIONS_PER_INCIDENT);
     const operation = at % MAX_OPERATIONS_PER_INCIDENT;
-    expect(errorsOf(loadScenario(input))).toEqual([
-      `incidents[${incident}].operations[${operation}]: the graph would have more than ${MAX_NODES} nodes at this point`,
-    ]);
+    expect(incidentErrorsOf(input)[0]).toBe(
+      `incidents[${incident}].operations[${operation}]: the graph would have more than ${MAX_NODES} nodes`,
+    );
   });
 });
 

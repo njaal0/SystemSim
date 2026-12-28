@@ -45,7 +45,7 @@
 // the cap, the served-weighted mean of the two class latencies is therefore
 // exactly the queue's own latency, wait + S.
 
-import { MAX_TIMEOUT_MS, queueTick } from "../queueing.ts";
+import { queueTick, sanitiseTimeoutMs } from "../queueing.ts";
 import { clampUnit, cleanRates, positiveOrZero, splitRate, totalRate } from "./rates.ts";
 import type { ClassLatency, Percentiles, Rates } from "./types.ts";
 
@@ -73,7 +73,7 @@ export function cleanQueueState(state: QueueState): QueueState {
  * Read share of the work in a tick: the backlog and the arrivals combined.
  * With no work at all, the backlog's share is kept.
  */
-export function combinedReadShare(state: QueueState, arrivals: Rates, tickSeconds: number): number {
+function combinedReadShare(state: QueueState, arrivals: Rates, tickSeconds: number): number {
   const { backlog, backlogReadShare } = cleanQueueState(state);
   const seconds = positiveOrZero(tickSeconds) || 1; // same fallback as queueTick
   const arriving = cleanRates(arrivals);
@@ -82,7 +82,7 @@ export function combinedReadShare(state: QueueState, arrivals: Rates, tickSecond
   return clampUnit((backlog * backlogReadShare + arriving.read * seconds) / work);
 }
 
-export interface MixedQueueInput {
+interface MixedQueueInput {
   /** Number of servers. 0 means no capacity: everything fails fast. */
   readonly servers: number;
   /** Mean service time per class in ms, already adjusted for health. */
@@ -130,8 +130,7 @@ export function mixedQueueTick(input: MixedQueueInput): MixedQueueResult {
   const waitOf = (queueLatencyMs: number): number => (canServe ? Math.max(0, queueLatencyMs - blendedServiceMs) : 0);
   const wait: Percentiles = { p50Ms: waitOf(result.p50LatencyMs), p99Ms: waitOf(result.p99LatencyMs) };
 
-  // The same cap queueTick uses (no or a bad timeout means MAX_TIMEOUT_MS).
-  const timeoutMs = input.timeoutMs >= 0 ? Math.min(MAX_TIMEOUT_MS, input.timeoutMs) : MAX_TIMEOUT_MS;
+  const timeoutMs = sanitiseTimeoutMs(input.timeoutMs); // the same cap queueTick uses
   const classLatency = (serviceMs: number): Percentiles =>
     canServe
       ? { p50Ms: Math.min(timeoutMs, wait.p50Ms + serviceMs), p99Ms: Math.min(timeoutMs, wait.p99Ms + serviceMs) }

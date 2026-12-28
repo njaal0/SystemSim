@@ -24,12 +24,12 @@
 //   metrics entry per tick for the graphs (ADR 0005), so the run length
 //   bounds that history.
 //
-// The scenario schema enforces these at load time (also on the graph after
-// each incident), and the simulation core enforces them for operations at
-// run time and, as a backstop for revived states, in every step, both before
-// and after the tick's changes. This file lives in
-// the scenario module so both can import it (the core may import the
-// scenario module, not the other way round).
+// The scenario schema enforces these on the scenario as written. The
+// simulation core enforces them for every operation (at load, when
+// createSimulation replays the incidents, and at run time) and, as a backstop
+// for revived states, in every step, both before and after the tick's
+// changes. This file lives in the scenario module so both can import it (the
+// core may import the scenario module, not the other way round).
 
 /** The most nodes the graph may have, in the architecture and at any later point. */
 export const MAX_NODES = 32;
@@ -79,7 +79,7 @@ export const MAX_REQUESTS_PER_USER_PER_SECOND = 1000;
 export const MAX_DURATION_TICKS = 3600;
 
 /** What the route count needs from an edge. A missing `retries` means 0. */
-export interface RouteEdge {
+interface RouteEdge {
   readonly from: string;
   readonly to: string;
   readonly retries?: number | undefined;

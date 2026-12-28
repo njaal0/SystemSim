@@ -59,7 +59,7 @@
 
 import { getComponentType } from "../components/registry.ts";
 import { carries, classGapMessage, findClassGap, type ClassEdge } from "../scenario/edgeClasses.ts";
-import { positiveOrZero, totalRate, ZERO_RATES } from "../components/rates.ts";
+import { addRates, positiveOrZero, scaleRates, sumRates, totalRate, ZERO_RATES } from "../components/rates.ts";
 import type { ClassLatency, Percentiles, Rates, RequestClass } from "../components/types.ts";
 import {
   countRoutes,
@@ -72,12 +72,11 @@ import {
 } from "../scenario/limits.ts";
 import { EdgeClassesSchema } from "../scenario/operation.ts";
 import { applyChanges, type Action, type ChoiceLookup } from "./changes.ts";
-import { tickGraph } from "./graph.ts";
+import { corruptState, tickGraph } from "./graph.ts";
 import { offeredLoad } from "./load.ts";
 import type { EdgeMetrics, NodeMetrics, PathMetrics, TickMetrics } from "./metrics.ts";
 import { tracePaths, type FlowPath, type PathNodeInput, type RetryArrival } from "./paths.ts";
 import { mixturePercentiles } from "./percentiles.ts";
-import { addRates, scaleRates, sumRates } from "./rates.ts";
 import { failedShare, retriesDue, scheduleRetries } from "./retries.ts";
 import type { EdgeState, NodeState, SimState } from "./state.ts";
 
@@ -227,10 +226,6 @@ function isId(value: unknown): boolean {
   return typeof value === "string" && value.length >= 1 && value.length <= MAX_ID_LENGTH;
 }
 
-function corruptState(problem: string): Error {
-  return new Error(`corrupt simulation state: ${problem}`);
-}
-
 interface FlowResult {
   readonly nodes: NodeState[];
   readonly edges: EdgeState[];
@@ -307,9 +302,6 @@ function monthlyCostUsd(state: SimState): number {
  * the edge carries, an equal share with the other outgoing edges that carry
  * it; 0 for a class it does not carry. Every class is carried by at least one
  * outgoing edge (tickGraph checks), so the shares add up to `forwarded`.
- *
- * Written as `forwarded × (1 / n)` so a graph without `classes` gives
- * exactly the numbers of the old equal split over all edges.
  */
 function edgeShare(forwarded: Rates, edge: ClassEdge, outgoing: readonly ClassEdge[]): Rates {
   const shareOf = (c: RequestClass): number => {
@@ -330,7 +322,7 @@ function runFlow(state: SimState, offered: Rates): FlowResult {
     edges,
   );
   if (!graph.indexById.has(state.entry)) {
-    throw new Error(`corrupt simulation state: the entry node "${state.entry}" does not exist`);
+    throw corruptState(`the entry node "${state.entry}" does not exist`);
   }
 
   // What reaches each node this tick. Filled in as upstream nodes run.

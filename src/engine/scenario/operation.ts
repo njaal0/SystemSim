@@ -31,14 +31,14 @@ export const NodeSpecSchema = z.strictObject({
 });
 
 /** The most retries an edge may have. */
-export const MAX_EDGE_RETRIES = 5;
+const MAX_EDGE_RETRIES = 5;
 
 /**
  * The two request classes the engine knows. A scenario's `app` block names
  * them. The `RequestClass` type below is the engine's only definition of
  * them; components/types.ts re-exports it.
  */
-export const RequestClassSchema = z.enum(["read", "write"]);
+const RequestClassSchema = z.enum(["read", "write"]);
 
 /**
  * The request classes an edge carries: at least one, none twice. Lets an
@@ -68,7 +68,7 @@ export const EdgeSpecSchema = z.strictObject({
   classes: EdgeClassesSchema.optional(),
 });
 
-export const HealthSchema = z.enum(["up", "degraded", "down"]);
+const HealthSchema = z.enum(["up", "degraded", "down"]);
 
 /** Merge `patch` into the node's config. */
 const SetConfigSchema = z.strictObject({

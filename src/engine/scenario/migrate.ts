@@ -19,7 +19,7 @@ export type Migration = (scenario: Record<string, unknown>) => Record<string, un
  */
 export const migrations: Readonly<Record<number, Migration>> = {};
 
-export type MigrationResult =
+type MigrationResult =
   | { ok: true; data: Record<string, unknown> }
   | { ok: false; errors: ScenarioError[] };
 

@@ -29,13 +29,12 @@
 
 import { z } from "zod";
 
-import { totalRate, ZERO_RATES } from "../components/rates.ts";
+import { addRates, totalRate, ZERO_RATES } from "../components/rates.ts";
 import type { Rates } from "../components/types.ts";
 import { formatPath } from "../scenario/errors.ts";
 import type { Operation } from "../scenario/operation.ts";
 import type { TickEvent } from "./metrics.ts";
 import { applyOperations, describeOperationErrors } from "./operations.ts";
-import { addRates } from "./rates.ts";
 import type { SimState } from "./state.ts";
 
 /**
@@ -124,9 +123,9 @@ export function applyChanges(state: SimState, actions: readonly Action[], choice
 function applyAction(state: SimState, action: unknown, choices: ChoiceLookup): Changes {
   const parsed = ActionSchema.safeParse(action);
   if (!parsed.success) {
-    const why = parsed.error.issues
-      .map((issue) => (issue.path.length === 0 ? issue.message : `${formatPath(issue.path)}: ${issue.message}`))
-      .join("; ");
+    const why = describeOperationErrors(
+      parsed.error.issues.map((issue) => ({ path: formatPath(issue.path), message: issue.message })),
+    );
     const type = typeof action === "object" && action !== null && "type" in action ? action.type : undefined;
     const reason = ACTION_TYPES.includes(type) ? `Invalid "${String(type)}" action: ${why}` : `Unknown action: ${why}`;
     return unchanged(state, reason);

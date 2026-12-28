@@ -1,9 +1,9 @@
 // Builds the starting state of a simulation from a loaded scenario.
 
-import { getComponentType, parseComponentConfig } from "../components/registry.ts";
-import { describeError, joinPath, type ScenarioError } from "../scenario/errors.ts";
+import { classGapMessage, findClassGap } from "../scenario/edgeClasses.ts";
+import { describeError, prefixErrors, type ScenarioError } from "../scenario/errors.ts";
 import type { Scenario } from "../scenario/schema.ts";
-import { applyOperation, newEdge } from "./operations.ts";
+import { applyOperation, newEdge, newNode } from "./operations.ts";
 import type { EdgeState, NodeState, SimState } from "./state.ts";
 
 export type CreateSimulationResult =
@@ -19,7 +19,7 @@ export type CreateSimulationResult =
  * initial state. All nodes start up and at full speed.
  *
  * The incidents are then replayed on a scratch copy (see `replayIncidents`),
- * so a config an incident would set is checked now, not when it fires.
+ * so an incident that cannot be applied is reported now, not when it fires.
  *
  * Errors have paths into the scenario, e.g. `architecture.nodes[2].config.cores`,
  * `architecture.nodes[2].type` for an unknown component type, or
@@ -35,26 +35,9 @@ export function createSimulation(scenario: Scenario): CreateSimulationResult {
     const nodes: NodeState[] = [];
 
     scenario.architecture.nodes.forEach((spec, i) => {
-      const at = `architecture.nodes[${i}]`;
-      const component = getComponentType(spec.type);
-      if (component === undefined) {
-        errors.push({ path: `${at}.type`, message: `unknown component type "${spec.type}"` });
-        return;
-      }
-      const parsed = parseComponentConfig(spec.type, spec.config);
-      if (!parsed.ok) {
-        for (const error of parsed.errors) {
-          errors.push({ path: joinPath(`${at}.config`, error.path), message: error.message });
-        }
-        return;
-      }
-      nodes.push({
-        id: spec.id,
-        type: spec.type,
-        config: parsed.config,
-        state: component.initialState(parsed.config),
-        health: { status: "up", factor: 1 },
-      });
+      const built = newNode(spec);
+      if (built.ok) nodes.push(built.node);
+      else errors.push(...prefixErrors(`architecture.nodes[${i}]`, built.errors));
     });
 
     if (errors.length > 0) {
@@ -90,21 +73,22 @@ export function createSimulation(scenario: Scenario): CreateSimulationResult {
 /**
  * Applies every incident to a scratch copy of the starting state, in time
  * order (by atTick; incidents on the same tick keep their file order, since
- * Array.prototype.sort is stable), and collects what would be rejected. So
- * each setConfig's MERGED config and each addNode's config is validated by
- * its component type, against the config the node will have at that point.
+ * Array.prototype.sort is stable), and collects what would be rejected. This
+ * is where a scenario's incidents are checked, by the same code that applies
+ * them at run time: unknown nodes and edges, cycles, limits, and each config
+ * against the one the node will have at that point.
  *
- * The scenario's own graph checks (scenario/schema.ts) have already passed,
- * so in practice only config errors show up here, with paths such as
- * `incidents[0].operations[1].patch.cores` or
- * `incidents[0].operations[0].node.config.hitRate`. A setConfig error points
- * into `patch` even when the offending field came from the existing config
- * (a cross-field rule, say): the patch is what made the config invalid.
+ * Paths look like `incidents[0].operations[1].patch.cores`. A setConfig error
+ * points into `patch` even when the offending field came from the existing
+ * config (a cross-field rule, say): the patch is what made the config invalid.
  *
  * A rejected operation is skipped and the replay carries on, so one run
  * reports every problem. That differs on purpose from run time
  * (changes.ts), where an incident is all or nothing: there the goal is a
- * consistent system, here a complete error report.
+ * consistent system, here a complete error report. The rule that every node
+ * routes every request class holds for an incident as a whole, so it is
+ * checked at its end, as at run time. Only the first gap is reported: it
+ * stays in the scratch copy, so every later incident would repeat it.
  *
  * The user's choices are not part of the replay (they are not known yet), so
  * an incident that conflicts with a choice is caught at run time instead.
@@ -112,6 +96,7 @@ export function createSimulation(scenario: Scenario): CreateSimulationResult {
 function replayIncidents(start: SimState): ScenarioError[] {
   const errors: ScenarioError[] = [];
   let scratch = start;
+  let gapReported = false;
   const inTimeOrder = start.incidents
     .map((incident, index) => ({ incident, index }))
     .sort((a, b) => a.incident.atTick - b.incident.atTick);
@@ -119,14 +104,15 @@ function replayIncidents(start: SimState): ScenarioError[] {
   for (const { incident, index } of inTimeOrder) {
     incident.operations.forEach((operation, j) => {
       const result = applyOperation(scratch, operation);
-      if (result.ok) {
-        scratch = result.state;
-      } else {
-        for (const error of result.errors) {
-          errors.push({ path: joinPath(`incidents[${index}].operations[${j}]`, error.path), message: error.message });
-        }
-      }
+      if (result.ok) scratch = result.state;
+      else errors.push(...prefixErrors(`incidents[${index}].operations[${j}]`, result.errors));
     });
+
+    const gap = gapReported ? undefined : findClassGap(scratch.edges);
+    if (gap !== undefined) {
+      errors.push({ path: `incidents[${index}]`, message: classGapMessage(gap) });
+      gapReported = true;
+    }
   }
   return errors;
 }

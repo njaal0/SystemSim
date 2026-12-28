@@ -11,9 +11,8 @@ const DEGRADED: ComponentHealth = { status: "degraded", factor: 0.5 };
 const config = readReplica.configSchema.parse({ cores: 2, serviceTimeMs: { read: 5, write: 20 }, timeoutMs: 1000 });
 
 describe("readReplica", () => {
-  it("is labelled as a read replica, with its own type name", () => {
+  it("has its own type name", () => {
     expect(readReplica.type).toBe("readReplica");
-    expect(readReplica.label).toBe("Read replica");
   });
 
   it("takes the database's config, defaults included", () => {

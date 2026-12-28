@@ -17,7 +17,7 @@ const FALLBACK_WIDTH = 600;
 const NO_MARKERS: readonly ChartMarker[] = [];
 
 /** The colours the marker lines are drawn in, by kind. */
-export interface MarkerColours {
+interface MarkerColours {
   readonly incident: string;
   readonly choice: string;
 }

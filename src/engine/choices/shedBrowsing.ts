@@ -22,7 +22,7 @@
 
 import { loadBalancer, type LoadBalancerConfig, LoadBalancerConfigSchema } from "../components/loadBalancer.ts";
 import type { SimState } from "../simulation/state.ts";
-import type { Target } from "./targets.ts";
+import { asTarget, type Target } from "./targets.ts";
 import { CHOICE_TUNING } from "./tuning.ts";
 import type { Choice } from "./types.ts";
 
@@ -32,9 +32,7 @@ import type { Choice } from "./types.ts";
  */
 export function sheddingTarget(state: SimState): Target<LoadBalancerConfig> | undefined {
   const entry = state.nodes.find((node) => node.id === state.entry);
-  if (entry === undefined || entry.type !== loadBalancer.type) return undefined;
-  const parsed = LoadBalancerConfigSchema.safeParse(entry.config);
-  return parsed.success ? { node: entry, config: parsed.data } : undefined;
+  return entry?.type === loadBalancer.type ? asTarget(entry, LoadBalancerConfigSchema) : undefined;
 }
 
 /** "6 in 10" for 0.6. The tuned share is a whole number of tenths. */
