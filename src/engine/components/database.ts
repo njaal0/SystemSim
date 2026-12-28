@@ -5,8 +5,8 @@
 // Reads and writes share the queue's wait but each reports its own latency:
 // the wait plus its own service time.
 //
-// Adding an index or moving to a bigger server is done later by choices that
-// patch this config (task 7): an index lowers `serviceTimeMs.read`, raises
+// Adding an index or moving to a bigger server is done by choices that
+// patch this config: an index lowers `serviceTimeMs.read`, raises
 // `serviceTimeMs.write` and takes extra `storageGb`; a bigger server raises
 // `cores` (the service times stay the same). There are no flags for that here.
 
@@ -15,7 +15,7 @@ import { z } from "zod";
 import { MAX_SERVERS } from "../scenario/limits.ts";
 import { healthEffect } from "./health.ts";
 import { EMPTY_QUEUE, mixedQueueTick, type QueueState } from "./mixedQueue.ts";
-import { ZERO_RATES } from "./rates.ts";
+import { scaleRates, ZERO_RATES } from "./rates.ts";
 import type { ComponentType } from "./types.ts";
 
 // ILLUSTRATIVE costs, not real prices. They only make choices comparable.
@@ -42,11 +42,9 @@ export const DatabaseConfigSchema = z.strictObject({
 });
 
 export type DatabaseConfig = z.infer<typeof DatabaseConfigSchema>;
-export type DatabaseState = QueueState;
 
-export const database: ComponentType<DatabaseConfig, DatabaseState> = {
+export const database: ComponentType<DatabaseConfig, QueueState> = {
   type: "database",
-  label: "Database",
   configSchema: DatabaseConfigSchema,
 
   initialState: () => EMPTY_QUEUE,
@@ -55,10 +53,7 @@ export const database: ComponentType<DatabaseConfig, DatabaseState> = {
     const effect = healthEffect(health);
     const queue = mixedQueueTick({
       servers: effect.available ? config.cores : 0,
-      serviceTimeMs: {
-        read: config.serviceTimeMs.read * effect.slowdown,
-        write: config.serviceTimeMs.write * effect.slowdown,
-      },
+      serviceTimeMs: scaleRates(config.serviceTimeMs, effect.slowdown),
       arrivals,
       state,
       tickSeconds,

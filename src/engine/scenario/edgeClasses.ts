@@ -44,7 +44,7 @@ export function carriesEveryClass(edge: ClassEdge): boolean {
 }
 
 /** A node with outgoing edges but none that carries `missing`. */
-export interface ClassGap {
+interface ClassGap {
   readonly node: string;
   readonly missing: RequestClass;
 }

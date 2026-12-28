@@ -55,10 +55,7 @@ export const NODE_CHAR_WIDTH_EM = 0.6;
  *
  * The width is derived from the longest line, so it changes with the label
  * limit instead of being tuned by hand: the inset on both sides plus 21
- * characters at 0.6 em, rounded up (184 units). The box used to be 160
- * units, and "answers 40%, 56% warm" ran 3 to 4 units past its right edge.
- * A smaller left inset would also have stopped that, but only by putting
- * the text against the right border, and a wider font would still overflow.
+ * characters at 0.6 em, rounded up (184 units).
  */
 export const NODE_WIDTH = Math.ceil(2 * NODE_TEXT_INSET + NODE_TEXT_MAX_CHARS * NODE_CHAR_WIDTH_EM * NODE_FONT_SIZE);
 export const NODE_HEIGHT =
@@ -70,17 +67,17 @@ export const NODE_HEIGHT =
   NODE_BAR_INSET;
 /** Room between columns, wide enough for an edge's flow labels ("+ 9,999 retries"). */
 export const COLUMN_GAP = 112;
-export const ROW_GAP = 24;
+const ROW_GAP = 24;
 /** Space around the content, inside the viewBox. */
 export const PADDING = 8;
 /** Extra room at the top, only when an edge arcs over a column: the arc and its one-line label. */
 export const ARC_SPACE = 32;
 /** How far above the top of the boxes an arc runs. */
-export const ARC_CLEARANCE = 10;
+const ARC_CLEARANCE = 10;
 /** Length of an arrowhead. Paths stop this far short of the target, and the arrowhead fills the gap. */
 export const ARROW_LENGTH = 10;
 
-export interface LayoutNodeInput {
+interface LayoutNodeInput {
   readonly id: string;
 }
 
@@ -100,7 +97,7 @@ export interface PositionedNode {
   readonly y: number;
 }
 
-export interface PositionedEdge {
+interface PositionedEdge {
   readonly from: string;
   readonly to: string;
   /** From the middle of the source's right side... */

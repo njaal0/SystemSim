@@ -23,31 +23,28 @@ export interface Target<Config> {
 }
 
 /**
- * The first node of this type and its typed config, or undefined if there is
- * no such node. The core stores configs as `unknown`; parsing an
- * already-validated config again is the type-safe way to read it, and it
- * cannot fail for a state made by the engine. If it does (a hand-edited
- * saved state), the node counts as missing and the choice is unavailable.
+ * The node with its typed config. The core stores configs as `unknown`;
+ * parsing an already-validated config again is the type-safe way to read it,
+ * and it cannot fail for a state made by the engine. If it does (a
+ * hand-edited saved state), the result is undefined: the node counts as
+ * missing and the choice is unavailable.
  */
-export function findTarget<Config>(state: SimState, type: string, schema: z.ZodType<Config>): Target<Config> | undefined {
-  const node = firstNodeOfType(state, type);
-  if (node === undefined) return undefined;
-  const parsed = schema.safeParse(node.config);
-  return parsed.success ? { node, config: parsed.data } : undefined;
+export function asTarget<Config>(node: NodeState | undefined, schema: z.ZodType<Config>): Target<Config> | undefined {
+  const parsed = schema.safeParse(node?.config);
+  return node !== undefined && parsed.success ? { node, config: parsed.data } : undefined;
 }
 
-/**
- * Every node of this component type with its typed config, in declaration
- * order. A node whose config does not parse (only possible in a hand-edited
- * saved state) is skipped, as `findTarget` treats such a node as missing.
- */
+/** The first node of this component type and its typed config, or undefined if there is none. */
+export function findTarget<Config>(state: SimState, type: string, schema: z.ZodType<Config>): Target<Config> | undefined {
+  return asTarget(firstNodeOfType(state, type), schema);
+}
+
+/** Every node of this component type with its typed config, in declaration order. */
 export function allTargets<Config>(state: SimState, type: string, schema: z.ZodType<Config>): Target<Config>[] {
   return state.nodes
     .filter((node) => node.type === type)
-    .flatMap((node) => {
-      const parsed = schema.safeParse(node.config);
-      return parsed.success ? [{ node, config: parsed.data }] : [];
-    });
+    .map((node) => asTarget(node, schema))
+    .filter((target) => target !== undefined);
 }
 
 /** `base` if no node has that id, otherwise `base-2`, `base-3`, ... */

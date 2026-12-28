@@ -404,10 +404,7 @@ describe("operations: purity and serialisation", () => {
   });
 });
 
-describe("load time and run time agree on bad incidents", () => {
-  // The scenario loader (scenario/schema.ts) and applyOperation check
-  // incidents separately. The messages may differ, but each bad incident
-  // must be rejected by both.
+describe("a scenario with a bad incident is refused at load", () => {
   const cache = { id: "cache", type: "cache", config: {} };
   const badIncidents: Array<[string, Operation[]]> = [
     ["setConfig on an unknown node", [{ op: "setConfig", node: "dbx", patch: {} }]],
@@ -435,7 +432,10 @@ describe("load time and run time agree on bad incidents", () => {
 
   it.each(badIncidents)("%s", (_, operations) => {
     const loaded = loadScenario({ ...shopScenario(), incidents: [{ atTick: 1, label: "Bad", operations }] });
-    expect(loaded.ok, "rejected at load time").toBe(false);
-    expect(applyOperations(shop(), operations).ok, "rejected at run time").toBe(false);
+    if (!loaded.ok) throw new Error(JSON.stringify(loaded.errors));
+    const created = createSimulation(loaded.scenario);
+    if (created.ok) throw new Error("expected the incident to be refused");
+    // Only the last operation of each list is the bad one.
+    for (const error of created.errors) expect(error.path).toMatch(`incidents[0].operations[${operations.length - 1}]`);
   });
 });

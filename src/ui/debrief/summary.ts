@@ -27,7 +27,7 @@ import type { TickMetrics } from "../../engine/index.ts";
 import { NEGLIGIBLE_RPS } from "../format.ts";
 import { hasCompleted } from "../metricsRules.ts";
 
-export interface ChoiceMade {
+interface ChoiceMade {
   readonly tick: number;
   readonly label: string;
   /** The choice's written trade-offs, in the engine's order. */

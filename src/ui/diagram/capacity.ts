@@ -20,7 +20,7 @@ export type CapacityNode = Pick<SimState["nodes"][number], "type" | "config" | "
 export type CapacityMetrics = Partial<Pick<NodeMetrics, "servedRps" | "forwardedRps" | "health">> | undefined;
 
 /** The capacity line in two forms: short for the node box, a phrase for screen readers. */
-export interface CapacityText {
+interface CapacityText {
   /** E.g. "answers 73%, warm". At most 21 characters (NODE_TEXT_MAX_CHARS in layout.ts), so it fits in the box. */
   readonly label: string;
   /** E.g. "answers 73% of requests and is warm". */

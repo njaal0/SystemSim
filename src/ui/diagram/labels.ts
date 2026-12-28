@@ -5,7 +5,7 @@ import type { SimState } from "../../engine";
 import { formatRate } from "../format.ts";
 
 export type NodeHealth = SimState["nodes"][number]["health"];
-export type EdgeClasses = SimState["edges"][number]["classes"];
+type EdgeClasses = SimState["edges"][number]["classes"];
 
 const TYPE_NAMES: Readonly<Record<string, string>> = {
   loadBalancer: "Load balancer",
@@ -22,7 +22,7 @@ const CLASS_NAMES: Readonly<Record<string, string>> = {
 };
 
 /** Ids longer than this are cut short on the node; the full id is in its tooltip. */
-export const MAX_SHOWN_ID_LENGTH = 16;
+const MAX_SHOWN_ID_LENGTH = 16;
 
 /** A readable name for a component type, or the raw type if it has none yet. */
 export function typeLabel(type: string): string {

@@ -88,7 +88,7 @@ export interface ComponentStepResult<State> {
   readonly failed: Rates;
   /**
    * The part of `served` that this node sends on to its downstream node(s).
-   * The simulation core routes it along the node's edges (task 6).
+   * The simulation core routes it along the node's edges.
    */
   readonly forwarded: Rates;
   /**
@@ -108,8 +108,6 @@ export interface ComponentStepResult<State> {
 export interface ComponentType<Config, State> {
   /** Name used in scenarios and the registry, e.g. "database". */
   readonly type: string;
-  /** Human-readable name for the UI, e.g. "Database". */
-  readonly label: string;
   /** Validates a node's config. A strict object, with defaults where reasonable. */
   readonly configSchema: z.ZodType<Config>;
   /** State before the first tick. Plain JSON data. */

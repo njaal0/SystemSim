@@ -25,9 +25,8 @@
 // load-time check in create.ts (which prefixes "incidents[0].operations[1]")
 // and the "rejected" events in step.ts.
 //
-// The same graph rules are checked at load, for incidents, by the replay in
-// scenario/schema.ts (checkIncidents). A new operation, or a new rule, must
-// be added in both places.
+// This is the only implementation of the operations' rules: at load,
+// create.ts checks a scenario's incidents by replaying them through here.
 //
 // Conservation. Retries in flight live on edges (retries.ts). When an edge
 // disappears (removeEdge, or removeNode taking the node's edges with it),
@@ -43,9 +42,9 @@
 // No choice removes a node; only an incident can.
 
 import { getComponentType, parseComponentConfig } from "../components/registry.ts";
-import { ZERO_RATES } from "../components/rates.ts";
+import { addRates, sumRates, ZERO_RATES } from "../components/rates.ts";
 import type { Rates } from "../components/types.ts";
-import { formatPath, joinPath } from "../scenario/errors.ts";
+import { formatPath, formatScenarioError, prefixErrors, type ScenarioError } from "../scenario/errors.ts";
 import { classGapMessage, findClassGap, insertOnLimitedEdgeError } from "../scenario/edgeClasses.ts";
 import { countRoutes, MAX_EDGES, MAX_NODES, MAX_ROUTES, tooManyRoutes } from "../scenario/limits.ts";
 import {
@@ -56,14 +55,13 @@ import {
   type RequestClass,
 } from "../scenario/operation.ts";
 import { topologicalOrder } from "./graph.ts";
-import { addRates } from "./rates.ts";
 import { retriesDue } from "./retries.ts";
 import type { EdgeState, NodeState, SimState } from "./state.ts";
 
-/** Why an operation was rejected. `path` is relative to the operation; empty for the whole operation. */
-export interface OperationError {
-  readonly path: string;
-  readonly message: string;
+/** Why an operation was rejected, with paths relative to it (empty for the whole operation). */
+interface Rejection {
+  readonly ok: false;
+  readonly errors: readonly ScenarioError[];
 }
 
 export type ApplyOperationResult =
@@ -73,7 +71,7 @@ export type ApplyOperationResult =
       /** Retries that were in flight on edges this operation removed. */
       readonly lostRetries: Rates;
     }
-  | { readonly ok: false; readonly errors: readonly OperationError[] };
+  | Rejection;
 
 /** Applies one operation. Pure; never throws for a bad operation (see the top of the file). */
 export function applyOperation(state: SimState, operation: Operation): ApplyOperationResult {
@@ -117,7 +115,7 @@ export function applyOperations(state: SimState, operations: readonly Operation[
   for (const [j, operation] of operations.entries()) {
     const result = applyOperation(current, operation);
     if (!result.ok) {
-      return { ok: false, errors: result.errors.map((e) => ({ ...e, path: joinPath(`operations[${j}]`, e.path) })) };
+      return { ok: false, errors: prefixErrors(`operations[${j}]`, result.errors) };
     }
     current = result.state;
     lostRetries = addRates(lostRetries, result.lostRetries);
@@ -128,8 +126,8 @@ export function applyOperations(state: SimState, operations: readonly Operation[
 }
 
 /** Errors as one line for an event, e.g. `patch.cores: Too small: expected number to be >=1`. */
-export function describeOperationErrors(errors: readonly OperationError[]): string {
-  return errors.map((e) => (e.path === "" ? e.message : `${e.path}: ${e.message}`)).join("; ");
+export function describeOperationErrors(errors: readonly ScenarioError[]): string {
+  return errors.map(formatScenarioError).join("; ");
 }
 
 // --- The operations ---
@@ -147,9 +145,7 @@ function setConfig(state: SimState, id: string, patch: Readonly<Record<string, u
 
   const merged = { ...asRecord(node.config), ...patch };
   const parsed = parseComponentConfig(node.type, merged);
-  if (!parsed.ok) {
-    return { ok: false, errors: parsed.errors.map((e) => ({ path: joinPath("patch", e.path), message: e.message })) };
-  }
+  if (!parsed.ok) return { ok: false, errors: prefixErrors("patch", parsed.errors) };
   return changed(state, { nodes: replaceAt(state.nodes, index, { ...node, config: parsed.config }) });
 }
 
@@ -181,7 +177,7 @@ function addNode(state: SimState, spec: NodeSpec, edgeSpecs: readonly EdgeSpec[]
   if (!built.ok) return built;
   const nodes = [...state.nodes, built.node];
 
-  const errors: OperationError[] = [];
+  const errors: ScenarioError[] = [];
   const known = new Set(nodes.map((n) => n.id));
   edgeSpecs.forEach((edge, k) => {
     for (const end of ["from", "to"] as const) {
@@ -197,13 +193,7 @@ function addNode(state: SimState, spec: NodeSpec, edgeSpecs: readonly EdgeSpec[]
   if (errors.length > 0) return { ok: false, errors };
 
   const edges = [...state.edges, ...edgeSpecs.map(newEdge)];
-  const tooBig = sizeError(nodes, edges);
-  if (tooBig !== undefined) return reject("", tooBig);
-  const duplicate = firstDuplicateEdge(edges);
-  if (duplicate !== undefined) return reject("edges", duplicateEdge(duplicate));
-  if (hasCycle(nodes, edges)) return reject("edges", "the edges would form a cycle");
-  if (tooManyRoutesIn(state.entry, nodes, edges)) return reject("", tooManyRoutes());
-  return changed(state, { nodes, edges });
+  return grown(state, nodes, edges, "edges");
 }
 
 /**
@@ -228,14 +218,7 @@ function insertNode(state: SimState, spec: NodeSpec, from: string, to: string): 
   const edges = state.edges.flatMap((edge) =>
     edge === old ? [newEdge({ from, to: spec.id, retries: 0 }), { ...old, from: spec.id }] : [edge],
   );
-  const tooBig = sizeError(nodes, edges);
-  if (tooBig !== undefined) return reject("", tooBig);
-  const duplicate = firstDuplicateEdge(edges);
-  if (duplicate !== undefined) return reject("", duplicateEdge(duplicate));
-  // Cannot happen for a new node on an edge of an acyclic graph; checked anyway.
-  if (hasCycle(nodes, edges)) return reject("", "the edges would form a cycle");
-  if (tooManyRoutesIn(state.entry, nodes, edges)) return reject("", tooManyRoutes());
-  return changed(state, { nodes, edges });
+  return grown(state, nodes, edges);
 }
 
 /**
@@ -245,7 +228,7 @@ function insertNode(state: SimState, spec: NodeSpec, from: string, to: string): 
  * the graph must stay within the limits.
  */
 function addEdge(state: SimState, spec: EdgeSpec): ApplyOperationResult {
-  const errors: OperationError[] = [];
+  const errors: ScenarioError[] = [];
   for (const end of ["from", "to"] as const) {
     if (nodeIndex(state, spec[end]) < 0) errors.push({ path: end, message: unknownNode(spec[end]) });
   }
@@ -254,14 +237,7 @@ function addEdge(state: SimState, spec: EdgeSpec): ApplyOperationResult {
   }
   if (errors.length > 0) return { ok: false, errors };
 
-  const edges = [...state.edges, newEdge(spec)];
-  const tooBig = sizeError(state.nodes, edges);
-  if (tooBig !== undefined) return reject("", tooBig);
-  const duplicate = firstDuplicateEdge(edges);
-  if (duplicate !== undefined) return reject("", duplicateEdge(duplicate));
-  if (hasCycle(state.nodes, edges)) return reject("", "the edge would form a cycle");
-  if (tooManyRoutesIn(state.entry, state.nodes, edges)) return reject("", tooManyRoutes());
-  return changed(state, { edges });
+  return grown(state, state.nodes, [...state.edges, newEdge(spec)]);
 }
 
 /** Removes a node and every edge that touches it. The entry node cannot be removed. */
@@ -287,25 +263,26 @@ function removeEdge(state: SimState, from: string, to: string): ApplyOperationRe
 
 // --- Helpers ---
 
-/**
- * A new node for addNode and insertNode: the id must be unused, the type
- * registered and the config valid for it. Starts up, with its type's initial
- * state.
- */
-function buildNode(
-  state: SimState,
-  spec: NodeSpec,
-): { readonly ok: true; readonly node: NodeState } | { readonly ok: false; readonly errors: readonly OperationError[] } {
+/** A new node for addNode and insertNode: its id must be unused (see newNode for the rest). */
+function buildNode(state: SimState, spec: NodeSpec): NewNodeResult {
   if (nodeIndex(state, spec.id) >= 0) return reject("node.id", `duplicate node id "${spec.id}"`);
+  const built = newNode(spec);
+  return built.ok ? built : { ok: false, errors: prefixErrors("node", built.errors) };
+}
+
+type NewNodeResult = { readonly ok: true; readonly node: NodeState } | Rejection;
+
+/**
+ * A node at its start: up, with its config validated by its type (which also
+ * fills in defaults) and its type's initial state. Used by createSimulation
+ * and by the operations that add nodes. Error paths are relative to the spec,
+ * e.g. "type" or "config.cores".
+ */
+export function newNode(spec: NodeSpec): NewNodeResult {
   const component = getComponentType(spec.type);
-  if (component === undefined) return reject("node.type", `unknown component type "${spec.type}"`);
+  if (component === undefined) return reject("type", `unknown component type "${spec.type}"`);
   const parsed = parseComponentConfig(spec.type, spec.config);
-  if (!parsed.ok) {
-    return {
-      ok: false,
-      errors: parsed.errors.map((e) => ({ path: joinPath("node.config", e.path), message: e.message })),
-    };
-  }
+  if (!parsed.ok) return { ok: false, errors: prefixErrors("config", parsed.errors) };
   return {
     ok: true,
     node: {
@@ -318,6 +295,30 @@ function buildNode(
   };
 }
 
+/**
+ * The state with a graph that addNode, addEdge or insertNode made bigger, or
+ * why it may not grow like that: the sizes first (cheap), then no duplicate
+ * edge and no cycle (reported at `edgesPath`), then the number of routes,
+ * which can only be counted once there is no cycle. The limits are in
+ * scenario/limits.ts; the operations that shrink the graph cannot break them.
+ */
+function grown(
+  state: SimState,
+  nodes: readonly NodeState[],
+  edges: readonly EdgeState[],
+  edgesPath = "",
+): ApplyOperationResult {
+  if (nodes.length > MAX_NODES) return reject("", `the graph would have more than ${MAX_NODES} nodes`);
+  if (edges.length > MAX_EDGES) return reject("", `the graph would have more than ${MAX_EDGES} edges`);
+  const duplicate = firstDuplicateEdge(edges);
+  if (duplicate !== undefined) return reject(edgesPath, `duplicate edge from "${duplicate.from}" to "${duplicate.to}"`);
+
+  const ids = nodes.map((n) => n.id);
+  if (hasCycle(ids, edges)) return reject(edgesPath, "the edges would form a cycle");
+  if (!(countRoutes(ids, edges, state.entry) <= MAX_ROUTES)) return reject("", tooManyRoutes());
+  return changed(state, { nodes, edges });
+}
+
 function changed(
   state: SimState,
   graph: { nodes?: readonly NodeState[]; edges?: readonly EdgeState[] },
@@ -326,7 +327,7 @@ function changed(
   return { ok: true, state: { ...state, ...graph }, lostRetries };
 }
 
-function reject(path: string, message: string): { readonly ok: false; readonly errors: readonly OperationError[] } {
+function reject(path: string, message: string): Rejection {
   return { ok: false, errors: [{ path, message }] };
 }
 
@@ -339,10 +340,6 @@ function firstDuplicateEdge(edges: readonly EdgeState[]): EdgeState | undefined 
     seen.add(key);
     return false;
   });
-}
-
-function duplicateEdge(edge: EdgeState): string {
-  return `duplicate edge from "${edge.from}" to "${edge.to}"`;
 }
 
 function unknownNode(id: string): string {
@@ -389,36 +386,12 @@ export function newEdge(spec: {
 
 /** All retries in flight on these edges. */
 function inFlight(edges: readonly EdgeState[]): Rates {
-  return edges.map(retriesDue).reduce(addRates, ZERO_RATES);
+  return sumRates(edges.map(retriesDue));
 }
 
-// Limits (scenario/limits.ts). Only addNode, addEdge and insertNode grow the
-// graph, so only they check them: the sizes first (cheap), the routes once
-// the graph is known to have no cycle. The operation schema already caps the
-// edges of one addNode.
-
-/** Why a grown graph has too many nodes or edges, or undefined. */
-function sizeError(nodes: readonly NodeState[], edges: readonly EdgeState[]): string | undefined {
-  if (nodes.length > MAX_NODES) return `the graph would have more than ${MAX_NODES} nodes`;
-  if (edges.length > MAX_EDGES) return `the graph would have more than ${MAX_EDGES} edges`;
-  return undefined;
-}
-
-function tooManyRoutesIn(entry: string, nodes: readonly NodeState[], edges: readonly EdgeState[]): boolean {
-  const routes = countRoutes(
-    nodes.map((n) => n.id),
-    edges,
-    entry,
-  );
-  return !(routes <= MAX_ROUTES);
-}
-
-function hasCycle(nodes: readonly NodeState[], edges: readonly EdgeState[]): boolean {
+function hasCycle(nodeIds: readonly string[], edges: readonly EdgeState[]): boolean {
   try {
-    topologicalOrder(
-      nodes.map((n) => n.id),
-      edges,
-    );
+    topologicalOrder(nodeIds, edges);
     return false;
   } catch {
     return true;

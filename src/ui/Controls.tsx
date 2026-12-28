@@ -35,7 +35,7 @@ import type { Ref } from "react";
 import { SPEEDS, type PlaybackState, type Speed } from "./playback/index.ts";
 import { softDisabled } from "./softDisabled.ts";
 
-export interface ControlsProps {
+interface ControlsProps {
   readonly state: PlaybackState;
   readonly onPlay: () => void;
   readonly onPause: () => void;

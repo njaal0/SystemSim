@@ -3,8 +3,8 @@
 // It is the database's model under another name: the same config, the same
 // M/M/c queue with separate read and write service times (mixedQueue.ts),
 // the same health effects and the same illustrative price for a server of
-// that size. Only the type name and the label differ, so the diagram and the
-// choices can tell the copy from the primary.
+// that size. Only the type name differs, so the diagram and the choices can
+// tell the copy from the primary.
 //
 // Which requests reach it is decided by the graph, not here: the
 // addReadReplica choice connects it with an edge that carries reads only
@@ -22,15 +22,12 @@
 //   measure staleness honestly, so the choice states it as a written note
 //   instead (choices/addReadReplica.ts).
 
-import { database, DatabaseConfigSchema, type DatabaseConfig, type DatabaseState } from "./database.ts";
+import { database, DatabaseConfigSchema, type DatabaseConfig } from "./database.ts";
+import type { QueueState } from "./mixedQueue.ts";
 import type { ComponentType } from "./types.ts";
 
-export type ReadReplicaConfig = DatabaseConfig;
-export type ReadReplicaState = DatabaseState;
-
-export const readReplica: ComponentType<ReadReplicaConfig, ReadReplicaState> = {
+export const readReplica: ComponentType<DatabaseConfig, QueueState> = {
   type: "readReplica",
-  label: "Read replica",
   configSchema: DatabaseConfigSchema,
   initialState: (config) => database.initialState(config),
   step: (input) => database.step(input),

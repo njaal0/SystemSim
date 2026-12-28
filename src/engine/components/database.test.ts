@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { database, DatabaseConfigSchema, type DatabaseConfig, type DatabaseState } from "./database.ts";
+import { database, DatabaseConfigSchema, type DatabaseConfig } from "./database.ts";
+import type { QueueState } from "./mixedQueue.ts";
 import type { ComponentHealth, Rates } from "./types.ts";
 
 const UP: ComponentHealth = { status: "up", factor: 1 };
@@ -36,7 +37,7 @@ describe("database", () => {
   it("serves a write backlog at write speed after the mix shifts to reads", () => {
     // 1 core: writes take 20 ms (50 rps), reads 5 ms (200 rps).
     const oneCore = DatabaseConfigSchema.parse({ cores: 1, serviceTimeMs: { read: 5, write: 20 } });
-    const run = (arrivals: Rates, state: DatabaseState) =>
+    const run = (arrivals: Rates, state: QueueState) =>
       database.step({ config: oneCore, state, health: UP, arrivals, tickSeconds: 1 });
 
     // Tick 1: 200 writes/s against 50/s of capacity leaves about 150 writes queued.

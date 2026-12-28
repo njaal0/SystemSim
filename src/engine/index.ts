@@ -14,12 +14,6 @@ export {
   type HandleResult,
   type ScenarioSummary,
 } from "./api.ts";
-// For the scenarios module, which validates its data files in tests.
-export {
-  CURRENT_FORMAT_VERSION,
-  loadScenario,
-  type Scenario,
-  type ScenarioApp,
-  type ScenarioError,
-} from "./scenario/index.ts";
-export type { Action, EdgeMetrics, NodeMetrics, PathMetrics, SimState, TickEvent, TickMetrics } from "./simulation/index.ts";
+export type { Action } from "./simulation/changes.ts";
+export type { EdgeMetrics, NodeMetrics, TickEvent, TickMetrics } from "./simulation/metrics.ts";
+export type { SimState } from "./simulation/state.ts";

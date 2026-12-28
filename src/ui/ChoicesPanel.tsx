@@ -33,7 +33,7 @@
 import type { PlaybackState } from "./playback/index.ts";
 import { softDisabled } from "./softDisabled.ts";
 
-export interface ChoicesPanelProps {
+interface ChoicesPanelProps {
   readonly state: PlaybackState;
   readonly onChoose: (choiceId: string) => void;
 }

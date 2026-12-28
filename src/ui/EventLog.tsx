@@ -14,7 +14,7 @@
 
 import type { LogEntry } from "./playback/index.ts";
 
-export interface EventLogProps {
+interface EventLogProps {
   readonly events: readonly LogEntry[];
 }
 

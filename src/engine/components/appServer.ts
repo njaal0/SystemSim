@@ -7,7 +7,7 @@
 // the wait plus its own service time.
 //
 // Retries are NOT done here. Retrying failed requests is the simulation
-// core's job (task 6): it adds them to the caller's arrivals in the next tick
+// core's job: it adds them to the caller's arrivals in the next tick
 // (ADR 0002 item 8).
 //
 // Known simplification (ADR 0002): a server does not hold a thread while it
@@ -18,6 +18,7 @@ import { z } from "zod";
 import { MAX_SERVERS } from "../scenario/limits.ts";
 import { healthEffect } from "./health.ts";
 import { EMPTY_QUEUE, mixedQueueTick, type QueueState } from "./mixedQueue.ts";
+import { scaleRates } from "./rates.ts";
 import type { ComponentType } from "./types.ts";
 
 // ILLUSTRATIVE costs, not real prices. They only make choices comparable.
@@ -38,11 +39,9 @@ export const AppServerConfigSchema = z.strictObject({
 });
 
 export type AppServerConfig = z.infer<typeof AppServerConfigSchema>;
-export type AppServerState = QueueState;
 
-export const appServer: ComponentType<AppServerConfig, AppServerState> = {
+export const appServer: ComponentType<AppServerConfig, QueueState> = {
   type: "appServer",
-  label: "App server",
   configSchema: AppServerConfigSchema,
 
   initialState: () => EMPTY_QUEUE,
@@ -51,10 +50,7 @@ export const appServer: ComponentType<AppServerConfig, AppServerState> = {
     const effect = healthEffect(health);
     const queue = mixedQueueTick({
       servers: effect.available ? config.servers : 0,
-      serviceTimeMs: {
-        read: config.serviceTimeMs.read * effect.slowdown,
-        write: config.serviceTimeMs.write * effect.slowdown,
-      },
+      serviceTimeMs: scaleRates(config.serviceTimeMs, effect.slowdown),
       arrivals,
       state,
       tickSeconds,

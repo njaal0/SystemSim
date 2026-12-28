@@ -18,7 +18,7 @@ import { chartColours, type ChartColours } from "./colours.ts";
 import { UPlotChart, type UPlotChartProps } from "./UPlotChart.tsx";
 import "./MetricsCharts.css";
 
-export interface MetricsChartsProps {
+interface MetricsChartsProps {
   /**
    * One TickMetrics per tick run so far, oldest first, as returned in the
    * engine's `ticked` events. May be empty before the first tick.
@@ -30,7 +30,7 @@ export interface MetricsChartsProps {
    * stand for more real time (`ScenarioSummary.compressedTime`, e.g. Growing
    * pains). Changing it recreates the charts, so keep it stable.
    */
-  readonly timeLabel?: string;
+  readonly timeLabel?: string | undefined;
   /** The page's theme, whose colours the lines, axes and markers take. Changing it recreates the charts. */
   readonly theme: Theme;
 }
@@ -109,7 +109,7 @@ function chartOptions(
   };
 }
 
-/** The options for the four charts, in the order they are drawn, and the markers' colours they share. */
+/** The options for the four charts, by id, and the markers' colours they share. */
 function allOptions(timeLabel: string, theme: Theme) {
   const colours = chartColours(theme);
   return {
@@ -145,21 +145,52 @@ function allOptions(timeLabel: string, theme: Theme) {
   };
 }
 
+/** The charts in the order they are drawn. Their options and data are looked up by id. */
+const CHARTS = [
+  {
+    id: "latency",
+    title: "End-to-end latency",
+    caption:
+      "Successful requests only. A gap means nothing completed in that tick. Each server’s latency is capped at " +
+      "its timeout, and a retried request adds one second per retry, so a high, flat p99 means the system is " +
+      "saturated, not stable.",
+  },
+  {
+    id: "errorRate",
+    title: "Error rate",
+    caption:
+      "Requests that failed for good, as a share of all that finished. A gap means nothing finished in that tick. " +
+      "Requests still queued or waiting to retry are not yet errors, so 0% does not by itself mean healthy.",
+  },
+  {
+    id: "throughput",
+    title: "Throughput",
+    caption:
+      "Offered by users, completed, failed and waiting to retry, in requests per second. Offered minus completed " +
+      "and failed is still queued or waiting to retry. Completed can exceed offered while a backlog drains.",
+  },
+  {
+    id: "cost",
+    title: "Monthly cost (illustrative)",
+    caption: "Illustrative prices, not quotes from a provider.",
+  },
+] as const;
+
 export function MetricsCharts({ history, timeLabel = DEFAULT_TIME_LABEL, theme }: MetricsChartsProps) {
   // Recreated only when the label or the theme changes, never per tick.
   const options = useMemo(() => allOptions(timeLabel, theme), [timeLabel, theme]);
 
   // The arrays are rebuilt only when the history changes.
-  const charts = useMemo(
+  const data = useMemo(
     () => ({
       latency: latencyData(history),
       errorRate: errorRateData(history),
       throughput: throughputData(history),
       cost: costData(history),
-      markers: markersFrom(history),
     }),
     [history],
   );
+  const markers = useMemo(() => markersFrom(history), [history]);
 
   return (
     <div className="metrics-charts">
@@ -168,59 +199,18 @@ export function MetricsCharts({ history, timeLabel = DEFAULT_TIME_LABEL, theme }
         <span className="metrics-charts__choice">choices (dotted)</span>.
       </p>
 
-      <figure className="metrics-charts__chart">
-        <h3>End-to-end latency</h3>
-        <UPlotChart
-          options={options.latency}
-          data={charts.latency}
-          markers={charts.markers}
-          markerColours={options.markerColours}
-        />
-        <figcaption>
-          Successful requests only. A gap means nothing completed in that tick. Each server’s latency is capped at
-          its timeout, and a retried request adds one second per retry, so a high, flat p99 means the system is
-          saturated, not stable.
-        </figcaption>
-      </figure>
-
-      <figure className="metrics-charts__chart">
-        <h3>Error rate</h3>
-        <UPlotChart
-          options={options.errorRate}
-          data={charts.errorRate}
-          markers={charts.markers}
-          markerColours={options.markerColours}
-        />
-        <figcaption>
-          Requests that failed for good, as a share of all that finished. A gap means nothing finished in that tick.
-          Requests still queued or waiting to retry are not yet errors, so 0% does not by itself mean healthy.
-        </figcaption>
-      </figure>
-
-      <figure className="metrics-charts__chart">
-        <h3>Throughput</h3>
-        <UPlotChart
-          options={options.throughput}
-          data={charts.throughput}
-          markers={charts.markers}
-          markerColours={options.markerColours}
-        />
-        <figcaption>
-          Offered by users, completed, failed and waiting to retry, in requests per second. Offered minus completed
-          and failed is still queued or waiting to retry. Completed can exceed offered while a backlog drains.
-        </figcaption>
-      </figure>
-
-      <figure className="metrics-charts__chart">
-        <h3>Monthly cost (illustrative)</h3>
-        <UPlotChart
-          options={options.cost}
-          data={charts.cost}
-          markers={charts.markers}
-          markerColours={options.markerColours}
-        />
-        <figcaption>Illustrative prices, not quotes from a provider.</figcaption>
-      </figure>
+      {CHARTS.map(({ id, title, caption }) => (
+        <figure key={id} className="metrics-charts__chart">
+          <h3>{title}</h3>
+          <UPlotChart
+            options={options[id]}
+            data={data[id]}
+            markers={markers}
+            markerColours={options.markerColours}
+          />
+          <figcaption>{caption}</figcaption>
+        </figure>
+      ))}
     </div>
   );
 }

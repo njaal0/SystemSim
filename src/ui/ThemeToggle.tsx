@@ -8,7 +8,7 @@
 
 import type { Theme } from "./tokens.ts";
 
-export interface ThemeToggleProps {
+interface ThemeToggleProps {
   readonly theme: Theme;
   readonly onChange: (theme: Theme) => void;
 }

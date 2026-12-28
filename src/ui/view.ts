@@ -8,7 +8,7 @@ import { useSyncExternalStore } from "react";
 
 export const ASSUMPTIONS_HASH = "#assumptions";
 
-export type View = "simulator" | "assumptions";
+type View = "simulator" | "assumptions";
 
 function currentView(): View {
   return window.location.hash === ASSUMPTIONS_HASH ? "assumptions" : "simulator";

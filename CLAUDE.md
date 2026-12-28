@@ -71,28 +71,28 @@ public/       favicon, share image (og-image.png) and CNAME, copied into the bui
 
 | Path | Role |
 |---|---|
-| `index.ts` | The only public door: `handle`, `loadScenario` and the public types |
+| `index.ts` | The only public door: `handle`, its limits and the public types |
 | `api.ts` | `handle(engine, command) → { engine, events }`: the pure message API the UI uses. It never throws, so it can move into a Web Worker |
 | `session.ts` | Binds the choices registry to the core |
 | `queueing.ts` | M/M/c (Erlang C) maths, the fluid backlog, timeouts (ADR 0002) |
 | `scenario/` | The versioned scenario format: zod schema, graph checks, migrations, size limits (`limits.ts`), request classes on edges (`edgeClasses.ts`) |
 | `components/` | One `ComponentType` contract and a single registry: load balancer (which can shed a share of reads), app server, cache, database, read replica |
-| `simulation/` | The core: per-tick graph evaluation, routing by request class, retries, operations, incidents (marked `noEffect` when they change nothing), end-to-end metrics (ADR 0004). It never names a component type, which `tests/simulation-genericity.test.ts` enforces |
+| `simulation/` | The core: per-tick graph evaluation, routing by request class, retries, operations (the only implementation of their rules: `createSimulation` checks a scenario's incidents by replaying them through it), incidents (marked `noEffect` when they change nothing), end-to-end metrics (ADR 0004). It never names a component type, which `tests/simulation-genericity.test.ts` enforces |
 | `choices/` | User choices as recipes that produce operations: add app server, upgrade database, add index, add cache, add read replica, restart cache, shed browsing and stop shedding |
 
 **Inside the UI (ADR 0005):**
 
 | Path | Role |
 |---|---|
-| `App.tsx`, `Controls.tsx`, `ScenarioPicker.tsx`, `ScenarioIntro.tsx`, `ChoicesPanel.tsx`, `EventLog.tsx`, `ThemeToggle.tsx`, `App.css` | The page, laid out like an observability console: a top bar (brand, tagline, the scenario switch as a segmented control, links, theme toggle), the scenario intro (summary and what to watch, the rest under "Read more"), a slim playback toolbar with a tick progress bar, the choices panel (queued, pending and made choices), event log (an incident that changed nothing is quoted as such). Breakpoints are in em, so they follow the browser's font size: 48, 64 and 80em (768, 1024 and 1280 px at 16 px). Below 64em one column, with the diagram right below the toolbar; from 64em the diagram at full width with the choices beside the log; from 80em the choices in a sticky right rail, at most one window tall, beside the diagram, tiles, log and graphs (the rail waits for 80em because the diagram needs 925 px). From 64em nothing above the diagram changes height during or at the end of a run (the toolbar stays on one row), so it does not move. `App.css` is the shell and grid; the run summary and the assumptions page have their own stylesheets |
-| `theme.ts` | The colour theme: dark by default, light if the visitor chose it, remembered in `localStorage` (`systemsim-theme`). An inline script in `index.html` sets `data-theme` and `theme-color` before the first paint, so the page never shows the wrong theme first; `useTheme` takes over once React runs, and the graphs rebuild in the new colours on a change |
-| `stats/` | The live stat tiles above the graphs: the latest tick's p99 (against the 500 ms target), error rate, throughput and monthly cost. Measurements, not scores: a tile warns only against a fixed line (p99 over the target, nothing completed, errors above zero), always with text as well as colour |
+| `App.tsx`, `App.css`, `Controls.tsx`, `ScenarioPicker.tsx`, `ScenarioIntro.tsx`, `ChoicesPanel.tsx`, `EventLog.tsx`, `ThemeToggle.tsx` | The page, laid out like an observability console. Breakpoints are 48, 64 and 80em. Below 64em one column, with the diagram right below the toolbar; from 80em the choices sit in a sticky right rail. From 64em nothing above the diagram changes height during a run, so it does not move. The comment at the top of `App.css` explains the layout and its sizes; the one in `App.tsx` explains focus, the run summary and the two views |
+| `theme.ts` | The colour theme: dark by default, light if the visitor chose it, remembered in `localStorage` (`systemsim-theme`). An inline script in `index.html` sets it before the first paint |
+| `stats/` | The live stat tiles: the latest tick's p99, error rate, throughput and monthly cost. Measurements, not scores: a tile warns only against a fixed line, always with text as well as colour |
 | `metricsRules.ts` | The one place the UI decides that nothing completed or nothing finished in a tick, shared by the graphs, the run summary and the stat tiles, so they never disagree |
-| `tokens.css`, `tokens.ts` | The design tokens: colours, spacing, type, radii, shadows as CSS custom properties. `tokens.ts` holds a dark and a light palette with the same keys, which the canvas graphs read too; `tokens.css` has dark on `:root` and light on `[data-theme="light"]`. `tokens.test.ts` checks that the two match, that other stylesheets use no raw colours and that the text and status pairs meet WCAG AA contrast in both themes |
+| `tokens.css`, `tokens.ts` | The design tokens. `tokens.ts` holds the dark and the light palette, which the canvas graphs read too. `tokens.test.ts` checks that the two files match, that no other stylesheet uses raw colours and that contrast meets WCAG AA |
 | `playback/` | A pure reducer over `handle()` and the `usePlayback` hook: a 333 ms timer, 1× = 3 ticks per second, up to 8×. Choices are queued and apply at the start of the next tick |
 | `diagram/` | Layered SVG layout and the architecture diagram: health, load, arrivals, capacity (servers, cores, the share of requests a cache answered and its warmth, load shedding), first attempts plus retries on each edge (`TickMetrics.edges`), and which edges carry reads only |
 | `debrief/` | The run summary when a run finishes: a pure summary of the metrics history, the same scenario with no choices played through `handle` and memoised, and a modal dialog that shows both side by side with the choices' notes, without ranking them |
-| `assumptions/`, `view.ts` | The assumptions page at `#assumptions`: what the numbers are and are not and every known simplification, in plain English (`content.ts`, checked against ADR 0002 and ADR 0004 by `content.test.ts`). `view.ts` switches between it and the simulator on the URL's hash; the run stays in `App`, so going back keeps it |
+| `assumptions/`, `view.ts` | The assumptions page at `#assumptions` (`content.ts`, checked against ADR 0002 and ADR 0004 by `content.test.ts`). `view.ts` switches views on the URL's hash; the run stays in `App`, so going back keeps it |
 | `charts/` | uPlot graphs: latency with the 500 ms target, error rate, throughput including requests waiting to retry, illustrative cost, with incident and choice markers (not for incidents that changed nothing) |
 
 **Extension points.**
@@ -128,7 +128,7 @@ Build order:
 3. **Growing pains in the UI:** done. Tasks are in `docs/design/step-3-ui-tasks.md`. Scenario intros live in `src/scenarios/index.ts` as UI text, outside the engine's scenario format.
 4. **Cold cache in the UI:** done. Tasks are in `docs/design/step-4-cold-cache-tasks.md`. Edges can carry only some request classes, which a read replica needs; the engine's numbers decide the outcomes: the scenario files were not tuned to favour a choice, and the shedding share (6 in 10) is the smallest measured share that keeps the database below 100%.
 5. **Design pass and launch:** done. Tasks are in `docs/design/step-5-launch-tasks.md`. Design tokens with a contrast test, Playwright browser tests in CI, the run summary (the visitor's run next to no choices, without ranking), the assumptions page at `#assumptions` (checked against the ADRs), share metadata and a favicon, `npm run screenshots`, the README, and a GitHub Pages deploy workflow.
-   - **5b. UI refresh:** done. Tasks are in `docs/design/ui-refresh-tasks.md`. A dark observability-console look by default, with a remembered light toggle and no wrong-theme first paint; the diagram first, with the choices in a sticky rail on wide screens; live stat tiles for the latest tick; the intro collapsed behind "Read more".
+   - **5b. UI refresh:** done. Tasks are in `docs/design/ui-refresh-tasks.md`.
 6. Side-by-side comparison.
 7. More scenarios: ticket release (sudden spike), retry storm, premature microservices.
 

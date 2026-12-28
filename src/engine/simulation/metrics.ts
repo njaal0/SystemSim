@@ -1,5 +1,5 @@
 // What one tick reports. All rates are in requests per second.
-//
+
 import type { ComponentHealth, RequestClass } from "../components/types.ts";
 
 /** One node in one tick. */

@@ -31,7 +31,7 @@ export const SOURCE_LABELS: Readonly<Record<AssumptionSource, string>> = {
   "CLAUDE.md": "Project notes (CLAUDE.md)",
 };
 
-export interface AssumptionSection {
+interface AssumptionSection {
   readonly id: string;
   readonly heading: string;
   readonly entries: readonly Assumption[];

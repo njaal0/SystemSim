@@ -17,7 +17,7 @@ import type { Ref } from "react";
 import type { ScenarioIntro as Intro } from "../scenarios/index.ts";
 import { ASSUMPTIONS_HASH } from "./view.ts";
 
-export interface ScenarioIntroProps {
+interface ScenarioIntroProps {
   readonly title: string;
   /** The scenario's one-line summary, shown under the title. */
   readonly summary: string;

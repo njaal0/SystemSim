@@ -11,7 +11,7 @@
 
 import type { ScenarioEntry } from "../scenarios/index.ts";
 
-export interface ScenarioPickerProps {
+interface ScenarioPickerProps {
   readonly scenarios: readonly ScenarioEntry[];
   /** The id of the loaded scenario, or null before one loads. */
   readonly currentId: string | null;

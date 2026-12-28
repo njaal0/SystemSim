@@ -44,11 +44,9 @@ export const LoadBalancerConfigSchema = z.strictObject({
 }).superRefine(latencyBelowTimeout);
 
 export type LoadBalancerConfig = z.infer<typeof LoadBalancerConfigSchema>;
-export type LoadBalancerState = QueueState;
 
-export const loadBalancer: ComponentType<LoadBalancerConfig, LoadBalancerState> = {
+export const loadBalancer: ComponentType<LoadBalancerConfig, QueueState> = {
   type: "loadBalancer",
-  label: "Load balancer",
   configSchema: LoadBalancerConfigSchema,
 
   initialState: () => EMPTY_QUEUE,

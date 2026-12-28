@@ -15,6 +15,8 @@
 //   C  Erlang C: the probability that an arriving request has to wait
 //   W  the time a request waits in the queue before a server picks it up
 
+import { positiveOrZero } from "./components/rates.ts";
+
 /**
  * Utilisation cap for the steady-state formula (ADR 0002 item 6). At ρ ≥ 1
  * the M/M/c queue has no steady state and its waits are infinite, so the
@@ -32,11 +34,6 @@ export const MAX_TIMEOUT_MS = 60 * 60 * 1000;
 
 /** Highest percentile accepted by `waitPercentileMs`. p = 1 would be infinite. */
 const MAX_PERCENTILE = 0.999999;
-
-/** Returns x if it is a finite number above 0, otherwise 0. */
-function positiveOrZero(x: number): number {
-  return Number.isFinite(x) && x > 0 ? x : 0;
-}
 
 /**
  * Erlang C: the probability that a request arriving at an M/M/c queue has to
@@ -110,7 +107,7 @@ export function capacityRps(servers: number, serviceTimeMs: number): number {
  * Steady-state view of an M/M/c queue, evaluated with ρ capped at RHO_MAX.
  * All fields are finite numbers.
  */
-export interface MmcQueue {
+interface MmcQueue {
   /** Mean service time S in ms. */
   readonly serviceTimeMs: number;
   /** Capacity κ = c / S in rps. */
@@ -269,7 +266,7 @@ export function backlogWaitMs(backlog: number, capacity: number): number {
  * Timeout in ms, at most MAX_TIMEOUT_MS. NaN, negative values and Infinity
  * mean "no timeout" and give MAX_TIMEOUT_MS.
  */
-function sanitiseTimeoutMs(timeoutMs: number): number {
+export function sanitiseTimeoutMs(timeoutMs: number): number {
   return timeoutMs >= 0 ? Math.min(MAX_TIMEOUT_MS, timeoutMs) : MAX_TIMEOUT_MS;
 }
 

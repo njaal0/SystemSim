@@ -26,10 +26,10 @@
 import type { z } from "zod";
 
 import { healthEffect } from "./health.ts";
-import { mixedQueueTick, type QueueState } from "./mixedQueue.ts";
-import type { ClassLatency, ComponentHealth, Percentiles, Rates } from "./types.ts";
+import { mixedQueueTick, type MixedQueueResult, type QueueState } from "./mixedQueue.ts";
+import type { ComponentHealth, Percentiles, Rates } from "./types.ts";
 
-export interface FixedLatencyQueueInput {
+interface FixedLatencyQueueInput {
   /** Maximum throughput in requests per second at full health. */
   readonly maxRps: number;
   /** Time a request spends in the component at full health, in ms. */
@@ -42,20 +42,8 @@ export interface FixedLatencyQueueInput {
   readonly tickSeconds: number;
 }
 
-export interface FixedLatencyQueueResult {
-  readonly state: QueueState;
-  readonly served: Rates;
-  readonly failed: Rates;
-  /** Read share of the work this tick (backlog and arrivals combined). */
-  readonly readShare: number;
-  /** The same for both classes: the work is identical. */
-  readonly latency: ClassLatency;
-  readonly utilisation: number;
-  readonly backlog: number;
-}
-
-/** Advances a fixed-latency, capacity-capped component by one tick. */
-export function fixedLatencyQueueTick(input: FixedLatencyQueueInput): FixedLatencyQueueResult {
+/** Advances a fixed-latency, capacity-capped component by one tick. Both classes get the same latency: the work is identical. */
+export function fixedLatencyQueueTick(input: FixedLatencyQueueInput): Omit<MixedQueueResult, "wait"> {
   const health = healthEffect(input.health);
   // Degraded: everything, including the fixed latency, is `slowdown` times slower.
   const serviceTimeMs = (1000 / input.maxRps) * health.slowdown;
@@ -78,15 +66,7 @@ export function fixedLatencyQueueTick(input: FixedLatencyQueueInput): FixedLaten
     health.available ? Math.min(input.timeoutMs, latencyMs + waitMs) : 0;
   const latency: Percentiles = { p50Ms: ownLatency(queue.wait.p50Ms), p99Ms: ownLatency(queue.wait.p99Ms) };
 
-  return {
-    state: queue.state,
-    served: queue.served,
-    failed: queue.failed,
-    readShare: queue.readShare,
-    latency: { read: latency, write: latency },
-    utilisation: queue.utilisation,
-    backlog: queue.backlog,
-  };
+  return { ...queue, latency: { read: latency, write: latency } };
 }
 
 /**

@@ -52,10 +52,10 @@ import { getScenario, LATENCY_TARGET_MS, scenarios } from "../scenarios/index.ts
 import "./tokens.css";
 import "./App.css";
 
-export const SOURCE_URL = "https://github.com/njaal0/SystemSim";
-export const WEBSITE_URL = "https://njaalnordal.no";
+const SOURCE_URL = "https://github.com/njaal0/SystemSim";
+const WEBSITE_URL = "https://njaalnordal.no";
 
-export const ASSUMPTIONS_TITLE = "Assumptions · SystemSim";
+const ASSUMPTIONS_TITLE = "Assumptions · SystemSim";
 
 /** Where focus goes when the visitor comes back from the assumptions page. */
 type ReturnTarget = "header" | "intro" | "summary";
@@ -196,11 +196,7 @@ export function App() {
             <h2 id="metrics-heading" className="caps-label">
               Metrics
             </h2>
-            {timeLabel === undefined ? (
-              <MetricsCharts history={history} theme={theme} />
-            ) : (
-              <MetricsCharts history={history} timeLabel={timeLabel} theme={theme} />
-            )}
+            <MetricsCharts history={history} timeLabel={timeLabel} theme={theme} />
           </section>
         </main>
       )}

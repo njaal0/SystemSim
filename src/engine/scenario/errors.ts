@@ -1,8 +1,10 @@
-// Readable error reports for scenario loading.
+// Readable error reports for scenarios, configs and operations.
 
-/** One problem with a scenario, e.g. `{ path: "architecture.edges[1].to", message: 'unknown node "dbx"' }`. */
+import type { core } from "zod";
+
+/** One problem with a scenario, a node's config or an operation, e.g. `{ path: "architecture.edges[1].to", message: 'unknown node "dbx"' }`. */
 export interface ScenarioError {
-  /** Where the problem is, in dot and bracket notation. Empty for the whole input. */
+  /** Where in the input the problem is, in dot and bracket notation. Empty for the whole input. */
   path: string;
   message: string;
 }
@@ -22,10 +24,27 @@ export function formatPath(path: ReadonlyArray<PropertyKey>): string {
 }
 
 /** Appends a relative path: "a" + "b[0]" gives "a.b[0]", "a" + "[0]" gives "a[0]", "" + "b" gives "b". */
-export function joinPath(prefix: string, path: string): string {
+function joinPath(prefix: string, path: string): string {
   if (path === "") return prefix;
   if (prefix === "") return path;
   return path.startsWith("[") ? prefix + path : `${prefix}.${path}`;
+}
+
+/** The same errors, seen from outside: every path starts with `prefix`. */
+export function prefixErrors(prefix: string, errors: readonly ScenarioError[]): ScenarioError[] {
+  return errors.map(({ path, message }) => ({ path: joinPath(prefix, path), message }));
+}
+
+/**
+ * Turns one zod issue into our error format. An unknown key is reported at
+ * the key itself (`titel: unknown field`) rather than at its parent object,
+ * so the path points straight at the typo.
+ */
+export function issueToErrors(issue: core.$ZodIssue): ScenarioError[] {
+  if (issue.code === "unrecognized_keys") {
+    return issue.keys.map((key) => ({ path: formatPath([...issue.path, key]), message: "unknown field" }));
+  }
+  return [{ path: formatPath(issue.path), message: issue.message }];
 }
 
 /** One-line form for logs and the UI: `architecture.edges[1].to: unknown node "dbx"`. */

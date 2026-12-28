@@ -8,7 +8,7 @@
 import { handle, MAX_TICKS_PER_STEP, type SimState, type TickMetrics } from "../engine";
 import { getScenario } from "../scenarios";
 
-export interface RunSnapshot {
+interface RunSnapshot {
   readonly state: SimState;
   /** Metrics of the last tick run, or undefined if no tick has run. */
   readonly metrics: TickMetrics | undefined;

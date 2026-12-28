@@ -17,7 +17,7 @@ import type { TickMetrics } from "../../engine/index.ts";
 import { currentStats, NO_VALUE } from "./stats.ts";
 import "./StatTiles.css";
 
-export interface StatTilesProps {
+interface StatTilesProps {
   /** Metrics of the latest tick, or undefined before the first tick. */
   readonly latest: TickMetrics | undefined;
   /** The latency target in ms that p99 is compared with. */
