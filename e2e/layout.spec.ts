@@ -34,7 +34,7 @@ async function expectNoOverlap(page: Page): Promise<void> {
 test.describe("at phone width (375 × 800)", () => {
   test.use({ viewport: { width: 375, height: 800 } });
 
-  for (const title of ["Cold cache", "Growing pains", "Ticket release"] as const) {
+  for (const title of ["Cold cache", "Growing pains", "Ticket release", "Retry storm"] as const) {
     test(`${title} does not scroll sideways`, async ({ page }) => {
       await page.goto("/");
       await openScenario(page, title);
@@ -139,7 +139,7 @@ test.describe("diagram labels do not overlap", () => {
 });
 
 test.describe("node text stays inside its own box", () => {
-  for (const title of ["Cold cache", "Growing pains", "Ticket release"] as const) {
+  for (const title of ["Cold cache", "Growing pains", "Ticket release", "Retry storm"] as const) {
     test(`${title} after a few ticks`, async ({ page }) => {
       await page.goto("/");
       await openScenario(page, title);
@@ -166,10 +166,10 @@ test.describe("node text stays inside its own box", () => {
     expect(await textOutsideOwnBox(page)).toEqual([]);
   });
 
-  // The widest capacity lines capacity.ts can make, written into the real
+  // The widest capacity lines the choices can lead to (at most 64 cores), written into the real
   // boxes: no run reaches them all (shedding is always 60% here), but a
   // scenario could. capacity.test.ts pins that they are the longest.
-  for (const label of ["answers 99%, 99% warm", "sheds 100% of reads"]) {
+  for (const label of ["answers 99%, 99% warm", "sheds 100% of reads", "64 cores, 100% wasted"]) {
     test(`the widest capacity line, "${label}", fits in every box`, async ({ page }) => {
       await page.goto("/");
       await choose(page, "Turn away some browsing");
@@ -313,7 +313,7 @@ for (const viewport of [
   test.describe(`at ${String(viewport.width)} × ${String(viewport.height)} the diagram stays put`, () => {
     test.use({ viewport });
 
-    for (const title of ["Cold cache", "Growing pains", "Ticket release"] as const) {
+    for (const title of ["Cold cache", "Growing pains", "Ticket release", "Retry storm"] as const) {
       test(`when the ${title} run finishes`, async ({ page }) => {
         // Up to 600 ticks at 24 a second.
         test.setTimeout(90_000);
@@ -399,7 +399,7 @@ for (const viewport of [
   test.describe(`the diagram in the first screen at ${String(viewport.width)} × ${String(viewport.height)}`, () => {
     test.use({ viewport });
 
-    for (const title of ["Cold cache", "Growing pains", "Ticket release"] as const) {
+    for (const title of ["Cold cache", "Growing pains", "Ticket release", "Retry storm"] as const) {
       test(`${title} shows the diagram without scrolling, and it fits its panel`, async ({ page }) => {
         await page.goto("/");
         await openScenario(page, title);
@@ -571,6 +571,7 @@ for (const width of [375, 800, 1024, 1280]) {
       "Cold cache",
       "Growing pains",
       "Ticket release",
+      "Retry storm",
       "Assumptions",
       "Source on GitHub",
       "Njål Nordal",
@@ -583,5 +584,47 @@ for (const width of [375, 800, 1024, 1280]) {
       const laterRow = (after.top + after.bottom) / 2 > before.bottom;
       expect(laterRow || after.left > before.left, `${String(after.name)} is drawn before ${String(before.name)}`).toBe(true);
     }
+  });
+}
+
+// More scenarios than there are today, one with a long title: copies of a
+// real button, so the header is known to cope before they are added.
+for (const width of [375, 800, 1024, 1280, 1440]) {
+  test(`at ${String(width)} px the scenario picker fits six scenarios`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await page.goto("/");
+    const buttons = page.getByRole("region", { name: "Scenario", exact: true }).getByRole("button");
+    await buttons.first().evaluate((button) => {
+      const item = button.closest("li");
+      const list = item?.parentElement;
+      while (item && list && list.children.length < 6) {
+        const copy = item.cloneNode(true) as HTMLElement;
+        const copied = copy.querySelector("button");
+        if (copied) copied.textContent = "Premature microservices";
+        list.append(copy);
+      }
+    });
+    await expect(buttons).toHaveCount(6);
+    await expectNoSidewaysScroll(page);
+
+    // No title runs out of its button, and no control covers another.
+    const problems = await page
+      .getByRole("banner")
+      .locator("a, button")
+      .evaluateAll((elements) => {
+        const found: string[] = [];
+        elements.forEach((el, i) => {
+          if (el.tagName === "BUTTON" && el.scrollWidth > el.clientWidth) found.push(`${el.textContent} is cut off`);
+          const a = el.getBoundingClientRect();
+          for (const other of elements.slice(i + 1)) {
+            const b = other.getBoundingClientRect();
+            if (a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom) {
+              found.push(`${el.textContent} overlaps ${other.textContent}`);
+            }
+          }
+        });
+        return found;
+      });
+    expect(problems).toEqual([]);
   });
 }

@@ -75,6 +75,13 @@ export type ChoiceLookup = (id: string) => ChoiceRecipe | undefined;
 /** The highest traffic multiplier. 10× the scenario's load is plenty to break any shipped system. */
 export const MAX_TRAFFIC_MULTIPLIER = 10;
 
+/**
+ * Lost retries below this many a second get no note: they would print as
+ * "0.0". The queueing maths leaves a tiny retry rate (e.g. 1e-84) even on a
+ * healthy edge. They still count as failures.
+ */
+const MIN_NOTED_LOST_RPS = 0.05;
+
 /** The state after the changes, what they cost in lost retries, and what happened. */
 export interface Changes {
   readonly state: SimState;
@@ -145,7 +152,7 @@ function applyAction(state: SimState, action: unknown, choices: ChoiceLookup): C
  * (e.g. a second cache), or its operations are rejected. On success, records
  * it in `appliedChoices` and emits its label, then one "note" per note. If
  * the choice removed an edge with retries in flight, a last note says how
- * many requests that failed.
+ * many requests that failed (unless it is next to none, MIN_NOTED_LOST_RPS).
  */
 function choose(state: SimState, choiceId: string, choices: ChoiceLookup): Changes {
   if (!state.availableChoices.includes(choiceId)) {
@@ -163,7 +170,7 @@ function choose(state: SimState, choiceId: string, choices: ChoiceLookup): Chang
     return unchanged(state, `"${choice.label}" could not be applied: ${describeOperationErrors(result.errors)}`);
   }
   const lost = totalRate(result.lostRetries);
-  const lostNote: TickEvent[] = lost > 0 ? [{ kind: "note", text: lostRetriesNote(lost) }] : [];
+  const lostNote: TickEvent[] = lost >= MIN_NOTED_LOST_RPS ? [{ kind: "note", text: lostRetriesNote(lost) }] : [];
   return {
     state: { ...result.state, appliedChoices: [...state.appliedChoices, choiceId] },
     lostRetries: result.lostRetries,
@@ -189,7 +196,7 @@ function setTraffic(state: SimState, multiplier: number): Changes {
 function lostRetriesNote(lostRps: number): string {
   return (
     `${lostRps.toFixed(1)} requests per second that were waiting to be retried failed, ` +
-    "because the connection they were retrying was removed."
+    "because this change cancelled their retries."
   );
 }
 

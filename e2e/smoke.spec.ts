@@ -4,7 +4,7 @@
 
 import { expect, test } from "@playwright/test";
 
-import { choose, currentTick, diagram, openScenario, playUntil } from "./helpers.ts";
+import { choose, currentTick, diagram, openScenario, playUntil, step } from "./helpers.ts";
 
 test.beforeEach(async ({ page }) => {
   await page.goto("/");
@@ -42,6 +42,22 @@ test("in Growing pains, adding a cache puts a Cache node in the diagram", async 
 
   await expect(svg).toHaveAccessibleDescription(/, Cache:/);
   await expect(svg.getByText("Cache", { exact: true })).toBeVisible();
+});
+
+test("in Retry storm, the database wastes work after the slowdown, until automatic retries are stopped", async ({ page }) => {
+  await openScenario(page, "Retry storm");
+  const svg = diagram(page);
+  await expect(svg.getByText("4 cores", { exact: true })).toBeVisible();
+
+  // The slowdown ends at tick 80.
+  await playUntil(page, 85);
+  await expect(svg.getByText(/^4 cores, \d+% wasted$/)).toBeVisible();
+  await expect(svg).toHaveAccessibleDescription(/spent on requests that had already timed out/);
+
+  await choose(page, "Stop automatic retries");
+  await step(page, 2);
+  await expect(svg.getByText("4 cores", { exact: true })).toBeVisible();
+  await expect(svg.getByText(/retries$/)).toHaveCount(0);
 });
 
 test("the run summary opens at the end of a fast run, closes with Escape and reopens", async ({ page }) => {

@@ -102,6 +102,11 @@ export interface ComponentStepResult<State> {
   readonly utilisation: number;
   /** Requests queued at the end of the tick. */
   readonly backlog: number;
+  /**
+   * Share of the capacity spent on requests whose caller had already given
+   * up, between 0 and 1. Left out by components that never waste work.
+   */
+  readonly wastedShare?: number;
 }
 
 /** One kind of component, e.g. "database". */

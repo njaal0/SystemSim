@@ -387,7 +387,7 @@ describe("App", () => {
     render(<App />);
 
     const expected = {
-      Scenario: ["Cold cache", "Growing pains", "Ticket release"],
+      Scenario: ["Cold cache", "Growing pains", "Ticket release", "Retry storm"],
       Playback: ["Play", "Step one tick", "Reset", "Speed 1×", "Speed 2×", "Speed 4×", "Speed 8×"],
     };
     for (const [region, names] of Object.entries(expected)) {
@@ -1228,7 +1228,7 @@ describe("App", () => {
       expect(headerLink().getAttribute("aria-current")).toBe("page");
       expect(screen.queryByRole("img", { name: "Architecture diagram" })).toBeNull();
       expect(screen.getByRole("heading", { level: 3, name: "What the numbers are" })).toBeDefined();
-      expect(screen.getByText("Work for a request that timed out is free")).toBeDefined();
+      expect(screen.getByText("Work for a request that timed out is free by default")).toBeDefined();
     });
 
     it("back to the simulator keeps the run's tick count and choices, and focus returns to the header link", async () => {

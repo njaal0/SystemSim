@@ -1,11 +1,11 @@
 // Add a read replica: a copy of the database that shares the reads.
 //
 // One operation: addNode of a readReplica (components/readReplica.ts) as big
-// as the database (the same cores, service times, timeout and storage), with
-// one edge from the database's upstream node U: U -> replica, carrying reads
-// only. U then splits its reads equally between the database and the
-// replica, and still sends every write to the database (scenario/edgeClasses.ts,
-// simulation/step.ts).
+// as the database (the same cores, service times, timeout, storage and share
+// of abandoned work), with one edge from the database's upstream node U:
+// U -> replica, carrying reads only. U then splits its reads equally between
+// the database and the replica, and still sends every write to the database
+// (scenario/edgeClasses.ts, simulation/step.ts).
 //
 // U is the start of the first edge, in state order, that ends at the
 // database and carries every class: the app server in Growing pains, the
@@ -50,12 +50,16 @@ export const addReadReplica: Choice = {
     const found = targets(state);
     if (found === undefined) return [];
     const { db, upstream } = found;
-    const { cores, serviceTimeMs, timeoutMs, storageGb } = db.config;
+    const { cores, serviceTimeMs, timeoutMs, storageGb, abandonedWorkShare } = db.config;
     const id = unusedNodeId(state, "replica");
     return [
       {
         op: "addNode",
-        node: { id, type: readReplica.type, config: { cores, serviceTimeMs: { ...serviceTimeMs }, timeoutMs, storageGb } },
+        node: {
+          id,
+          type: readReplica.type,
+          config: { cores, serviceTimeMs: { ...serviceTimeMs }, timeoutMs, storageGb, abandonedWorkShare },
+        },
         edges: [{ from: upstream.from, to: id, retries: upstream.retries, classes: ["read"] }],
       },
     ];

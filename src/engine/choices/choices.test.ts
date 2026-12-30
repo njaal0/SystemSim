@@ -14,6 +14,8 @@ import { addReadReplica } from "./addReadReplica.ts";
 import { choiceIds, getChoice } from "./registry.ts";
 import { restartCache } from "./restartCache.ts";
 import { shedBrowsing } from "./shedBrowsing.ts";
+import { skipAbandonedRequests } from "./skipAbandonedRequests.ts";
+import { stopRetries } from "./stopRetries.ts";
 import { stopShedding } from "./stopShedding.ts";
 import { firstNodeOfType } from "./targets.ts";
 import { CHOICE_TUNING } from "./tuning.ts";
@@ -66,7 +68,7 @@ function choose(state: SimState, choiceId: string): SimState {
 }
 
 describe("choices registry", () => {
-  it("has the eight choices, each under its own id", () => {
+  it("has the ten choices, each under its own id", () => {
     expect(choiceIds()).toEqual([
       "addAppServer",
       "upgradeDatabase",
@@ -76,6 +78,8 @@ describe("choices registry", () => {
       "shedBrowsing",
       "stopShedding",
       "restartCache",
+      "stopRetries",
+      "skipAbandonedRequests",
     ]);
     for (const id of choiceIds()) {
       const choice = getChoice(id);
@@ -120,7 +124,15 @@ describe("choice targets", () => {
 
   it("a choice with no target node is unavailable and produces no operations", () => {
     const state = sim(SHOP_NODES.slice(0, 2), SHOP_EDGES.slice(0, 1));
-    for (const choice of [upgradeDatabase, addDatabaseIndex, addCache, addReadReplica, restartCache]) {
+    for (const choice of [
+      upgradeDatabase,
+      addDatabaseIndex,
+      addCache,
+      addReadReplica,
+      restartCache,
+      stopRetries,
+      skipAbandonedRequests,
+    ]) {
       expect(choice.isAvailable(state)).toBe(false);
       expect(choice.operations(state)).toEqual([]);
     }
@@ -274,6 +286,7 @@ describe("addDatabaseIndex", () => {
       serviceTimeMs: { read: 2, write: 15 * 1.15 },
       timeoutMs: 5000,
       storageGb: 130,
+      abandonedWorkShare: 0,
     });
   });
 
@@ -457,8 +470,147 @@ describe("shedBrowsing and stopShedding", () => {
     expect(shedBrowsing.notes[0]).toMatch(/does not model them coming back/);
     expect(shedBrowsing.notes[1]).toMatch(/stays on until you stop it/);
     expect(shedBrowsing.notes[2]).toBe(
-      "Turned-away views count as failed requests, so the error rate goes up while it is on.",
+      "Turned-away views count as failed requests, so the error rate stays above zero while it is on, even when everything else works.",
     );
+  });
+});
+
+describe("stopRetries", () => {
+  const edges = (state: SimState) => state.edges.map(({ from, to, retries, classes }) => ({ from, to, retries, classes }));
+
+  it("replaces the edge into the database with one that has no retries, and leaves the others alone", () => {
+    expect(stopRetries.operations(sim())).toEqual([
+      { op: "removeEdge", from: "app", to: "db" },
+      { op: "addEdge", from: "app", to: "db" },
+    ]);
+    const start = sim(SHOP_NODES, [
+      { from: "lb", to: "app", retries: 1 },
+      { from: "app", to: "db", retries: 2 },
+    ]);
+    expect(edges(choose(start, "stopRetries"))).toEqual([
+      { from: "lb", to: "app", retries: 1, classes: undefined },
+      { from: "app", to: "db", retries: 0, classes: undefined },
+    ]);
+  });
+
+  it("does the same for a read replica, keeping its edge to reads only, in the same order", () => {
+    const replicated = choose(sim(), "addReadReplica");
+    expect(stopRetries.operations(replicated)).toEqual([
+      { op: "removeEdge", from: "app", to: "db" },
+      { op: "addEdge", from: "app", to: "db" },
+      { op: "removeEdge", from: "app", to: "replica" },
+      { op: "addEdge", from: "app", to: "replica", classes: ["read"] },
+    ]);
+    expect(edges(choose(replicated, "stopRetries"))).toEqual([
+      { from: "lb", to: "app", retries: 0, classes: undefined },
+      { from: "app", to: "db", retries: 0, classes: undefined },
+      { from: "app", to: "replica", retries: 0, classes: ["read"] },
+    ]);
+  });
+
+  it("acts on the edge from a cache, when that is what calls the database", () => {
+    expect(edges(choose(choose(sim(), "addCache"), "stopRetries"))).toContainEqual({
+      from: "cache",
+      to: "db",
+      retries: 0,
+      classes: undefined,
+    });
+  });
+
+  it("is available only while an edge into the database or a replica has retries", () => {
+    expect(stopRetries.isAvailable(sim())).toBe(true);
+    const stopped = choose(sim(), "stopRetries");
+    expect(stopRetries.isAvailable(stopped)).toBe(false);
+    expect(stopRetries.operations(stopped)).toEqual([]);
+    // A replica added afterwards copies the edge's retries: still none.
+    expect(stopRetries.isAvailable(choose(stopped, "addReadReplica"))).toBe(false);
+    // Retries towards the app servers are not calls to the database.
+    const elsewhere = sim(SHOP_NODES, [
+      { from: "lb", to: "app", retries: 2 },
+      { from: "app", to: "db" },
+    ]);
+    expect(stopRetries.isAvailable(elsewhere)).toBe(false);
+  });
+
+  it("fails the retries in flight at once, and a last note says how many", () => {
+    // Four app servers, so all 100 rps reach the database.
+    const down = applyOperations(withConfig("app", { servers: 4 }), [{ op: "setHealth", node: "db", health: "down" }]);
+    if (!down.ok) throw new Error(JSON.stringify(down.errors));
+    // 100 rps fail and wait to be retried; the next 100 fail for good, with no retry.
+    const failing = step(down.state).state;
+    const { metrics } = step(failing, [{ type: "choose", choiceId: "stopRetries" }]);
+    expect(metrics.failedRps).toBeCloseTo(200, 6);
+    expect(metrics.pendingRetryRps).toBe(0);
+    expect(metrics.events.at(-1)?.text).toMatch(/^100\.0 requests per second that were waiting to be retried failed/);
+  });
+
+  it("says nothing about lost retries on a healthy system, where there are next to none", () => {
+    const healthy = step(sim()).state;
+    const { metrics } = step(healthy, [{ type: "choose", choiceId: "stopRetries" }]);
+    expect(metrics.events.map((e) => e.text)).toEqual([stopRetries.label, ...stopRetries.notes]);
+  });
+
+  // Either side of the threshold for the note (MIN_NOTED_LOST_RPS, 0.05 rps).
+  it.each([
+    [0.04, false],
+    [0.06, true],
+  ])("counts %d lost retries a second as failures, and notes them: %s", (waiting, noted) => {
+    const healthy = step(sim()).state;
+    const state: SimState = {
+      ...healthy,
+      edges: healthy.edges.map((edge) =>
+        edge.retries === 0 ? edge : { ...edge, retriesInFlight: [{ read: waiting, write: 0 }, { read: 0, write: 0 }] },
+      ),
+    };
+    const { metrics } = step(state, [{ type: "choose", choiceId: "stopRetries" }]);
+    expect(metrics.failedRps).toBeCloseTo(waiting, 5);
+    expect(metrics.events.some((e) => e.text.includes("waiting to be retried"))).toBe(noted);
+  });
+
+  it("notes that failures reach the user, and that limiting retries is more usual", () => {
+    expect(stopRetries.notes).toHaveLength(2);
+    expect(stopRetries.notes[0]).toMatch(/reaches the user directly/);
+    expect(stopRetries.notes[1]).toMatch(/more often limit retries than remove them.*retry budget.*backoff with jitter/);
+  });
+});
+
+describe("skipAbandonedRequests", () => {
+  const wasteful = () => withConfig("db", { cores: 4, serviceTimeMs: { read: 8, write: 15 }, abandonedWorkShare: 0.3 });
+
+  it("sets the database's abandonedWorkShare to 0, and changes nothing else", () => {
+    const operations = [{ op: "setConfig", node: "db", patch: { abandonedWorkShare: 0 } }];
+    expect(skipAbandonedRequests.operations(wasteful())).toEqual(operations);
+    const before = firstNodeOfType(wasteful(), "database")?.config as object;
+    expect(firstNodeOfType(choose(wasteful(), "skipAbandonedRequests"), "database")?.config).toEqual({
+      ...before,
+      abandonedWorkShare: 0,
+    });
+  });
+
+  it("covers a read replica too", () => {
+    const replicated = choose(wasteful(), "addReadReplica");
+    expect(skipAbandonedRequests.operations(replicated).map((o) => o.op === "setConfig" && o.node)).toEqual(["db", "replica"]);
+    expect(skipAbandonedRequests.isAvailable(choose(replicated, "skipAbandonedRequests"))).toBe(false);
+  });
+
+  it("is available only while the database or a replica works on abandoned requests", () => {
+    expect(skipAbandonedRequests.isAvailable(sim())).toBe(false);
+    expect(skipAbandonedRequests.operations(sim())).toEqual([]);
+    expect(skipAbandonedRequests.isAvailable(wasteful())).toBe(true);
+    expect(skipAbandonedRequests.isAvailable(choose(wasteful(), "skipAbandonedRequests"))).toBe(false);
+    const onlyReplica = sim(
+      [...SHOP_NODES, { id: "replica", type: "readReplica", config: { abandonedWorkShare: 0.3 } }],
+      [...SHOP_EDGES, { from: "app", to: "replica", classes: ["read"] }],
+    );
+    expect(skipAbandonedRequests.operations(onlyReplica)).toEqual([
+      { op: "setConfig", node: "replica", patch: { abandonedWorkShare: 0 } },
+    ]);
+  });
+
+  it("notes the work in every service, and that it adds no capacity", () => {
+    expect(skipAbandonedRequests.notes).toHaveLength(2);
+    expect(skipAbandonedRequests.notes[0]).toMatch(/deadline or cancel.*work in every service/);
+    expect(skipAbandonedRequests.notes[1]).toMatch(/does not add capacity/);
   });
 });
 
@@ -570,7 +722,7 @@ describe("addReadReplica", () => {
         node: {
           id: "replica",
           type: "readReplica",
-          config: { cores: 4, serviceTimeMs: { read: 8, write: 15 }, timeoutMs: 5000, storageGb: 100 },
+          config: { cores: 4, serviceTimeMs: { read: 8, write: 15 }, timeoutMs: 5000, storageGb: 100, abandonedWorkShare: 0 },
         },
         edges: [{ from: "app", to: "replica", retries: 2, classes: ["read"] }],
       },
@@ -603,7 +755,13 @@ describe("addReadReplica", () => {
       serviceTimeMs: { read: 2, write: 15 * 1.15 },
       timeoutMs: 5000,
       storageGb: 130,
+      abandonedWorkShare: 0,
     });
+  });
+
+  it("wastes as much work on abandoned requests as the database does", () => {
+    const [operation] = addReadReplica.operations(withConfig("db", { abandonedWorkShare: 0.5 }));
+    expect(operation?.op === "addNode" && operation.node.config).toMatchObject({ abandonedWorkShare: 0.5 });
   });
 
   it("costs as much as a second database of the same size", () => {

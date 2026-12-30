@@ -32,6 +32,13 @@ export const RHO_MAX = 0.98;
  */
 export const MAX_TIMEOUT_MS = 60 * 60 * 1000;
 
+/**
+ * Highest `abandonedWorkShare` that `queueTick` accepts. At 1, a timed-out
+ * request would cost as much as a served one, and the formula in
+ * `overflowWithWastedWork` would divide by zero.
+ */
+export const MAX_ABANDONED_WORK_SHARE = 0.9;
+
 /** Highest percentile accepted by `waitPercentileMs`. p = 1 would be infinite. */
 const MAX_PERCENTILE = 0.999999;
 
@@ -305,6 +312,41 @@ function randomTimeoutShare(
   return high;
 }
 
+/**
+ * Splits the requests that leave the queue in an overloaded tick into served
+ * and timed out, when timed-out requests cost the servers work too (ADR 0002
+ * item 7).
+ *
+ *   E  requests that must leave the queue this tick: all that does not fit
+ *      within the horizon H
+ *   K  work the servers can do this tick, κ·t, counted in full requests
+ *   w  share of a full request's work spent on one that times out
+ *
+ * Every request that leaves is served or has failed, and together they use
+ * all of the servers' time:
+ *
+ *   served + failed     = E
+ *   served + w · failed = K
+ *
+ * Solving the two gives served = (K − w·E) / (1 − w). So every extra request
+ * lowers the number served, by w / (1 − w): goodput FALLS as load rises. Once
+ * w·E ≥ K, the servers only do work nobody is waiting for, and serve nothing.
+ *
+ * Only called when E > K. At E = K it gives served = K and failed = 0, the
+ * same as a queue without overflow, so there is no jump. The limits on both
+ * results also keep rounding, right at E = K, from giving served > K or
+ * failed < 0.
+ */
+function overflowWithWastedWork(
+  leaving: number,
+  capacityRequests: number,
+  abandonedWorkShare: number,
+): { served: number; failed: number } {
+  const solved = (capacityRequests - abandonedWorkShare * leaving) / (1 - abandonedWorkShare);
+  const served = Math.min(capacityRequests, Math.max(0, solved));
+  return { served, failed: Math.max(0, leaving - served) };
+}
+
 /** Inputs for one component in one tick. */
 export interface QueueTickInput {
   /** Number of servers c. Fractions are rounded down. */
@@ -319,6 +361,12 @@ export interface QueueTickInput {
   readonly tickSeconds: number;
   /** Request timeout T in ms. Infinity, NaN or negative means no timeout (MAX_TIMEOUT_MS). */
   readonly timeoutMs: number;
+  /**
+   * Share w of a request's service time that the servers still spend on it
+   * when it times out as overflow (step 3 of `queueTick`). 0 (the default)
+   * means that timed-out work is free. At most MAX_ABANDONED_WORK_SHARE.
+   */
+  readonly abandonedWorkShare?: number;
 }
 
 /**
@@ -336,6 +384,11 @@ export interface QueueTickResult {
   readonly failedRps: number;
   /** Share of this tick's arrivals that failed, between 0 and 1. */
   readonly timeoutFraction: number;
+  /**
+   * Share of the capacity spent on requests that had already timed out,
+   * between 0 and 1. Always 0 when abandonedWorkShare is 0.
+   */
+  readonly wastedShare: number;
   /** Requests queued at the end of this tick. Pass it into the next tick. */
   readonly backlog: number;
   /** Wait caused by the backlog at the end of the tick, in ms. */
@@ -375,6 +428,16 @@ export interface QueueTickResult {
  *    overload the backlog settles at H, the component serves κ and the rest
  *    fails.
  *
+ *    With abandonedWorkShare w > 0, each request that overflows also uses up
+ *    w of a request's service time: the server works on it before noticing
+ *    that nobody is waiting. That leaves less than κ for the others (see
+ *    `overflowWithWastedWork`), and is what lets retries keep a component
+ *    down after the cause is gone. The backlog still settles at H.
+ *
+ * Only the overflow can cost work. Requests that expire in the backlog (1)
+ * or time out at random (2) are always free, a simplification that
+ * understates the waste.
+ *
  * Every step changes continuously with its inputs, so the output has no jumps.
  *
  * Zero capacity (no servers, or the component is down): fail fast. A down
@@ -383,7 +446,8 @@ export interface QueueTickResult {
  * and the backlog resets to 0. Latency is 0 because nothing is served.
  *
  * Invalid inputs (NaN, negative, ±Infinity) count as 0, except the timeout
- * (see `QueueTickInput`) and tickSeconds, which falls back to 1 second.
+ * (see `QueueTickInput`) and tickSeconds, which falls back to 1 second. An
+ * abandonedWorkShare above its maximum is lowered to it.
  */
 export function queueTick(input: QueueTickInput): QueueTickResult {
   const arrivals = positiveOrZero(input.arrivalRps);
@@ -391,6 +455,7 @@ export function queueTick(input: QueueTickInput): QueueTickResult {
   const tickSeconds = positiveOrZero(input.tickSeconds) || 1;
   const timeoutMs = sanitiseTimeoutMs(input.timeoutMs);
   const capacity = capacityRps(input.servers, input.serviceTimeMs);
+  const abandonedWorkShare = Math.min(MAX_ABANDONED_WORK_SHARE, positiveOrZero(input.abandonedWorkShare ?? 0));
   const utilisation = capacity > 0 ? arrivals / capacity : 0;
 
   if (capacity === 0) {
@@ -400,6 +465,7 @@ export function queueTick(input: QueueTickInput): QueueTickResult {
       servedRps: 0,
       failedRps: arrivals + startBacklog / tickSeconds,
       timeoutFraction: arrivals > 0 ? 1 : 0,
+      wastedShare: 0, // no servers, so no work to waste
       backlog: 0,
       backlogWaitMs: 0,
       p50LatencyMs: 0,
@@ -420,11 +486,20 @@ export function queueTick(input: QueueTickInput): QueueTickResult {
 
   // 3. Backlog step on the admitted requests, then cut off at the horizon.
   const uncapped = stepBacklog(backlog, admittedRps, capacity, tickSeconds);
-  const overflow = Math.max(0, uncapped - horizon);
   const newBacklog = Math.min(uncapped, horizon);
 
   // Conservation: backlog + admitted · t = served · t + newBacklog + overflow.
-  const servedRps = Math.min(capacity, admittedRps + backlog / tickSeconds);
+  let overflow = Math.max(0, uncapped - horizon);
+  let servedRps = Math.min(capacity, admittedRps + backlog / tickSeconds);
+  let wastedShare = 0;
+  if (overflow > 0 && abandonedWorkShare > 0) {
+    const capacityRequests = capacity * tickSeconds;
+    const leaving = backlog + admittedRps * tickSeconds - horizon;
+    const split = overflowWithWastedWork(leaving, capacityRequests, abandonedWorkShare);
+    overflow = split.failed;
+    servedRps = split.served / tickSeconds;
+    wastedShare = Math.min(1, (abandonedWorkShare * overflow) / capacityRequests);
+  }
   const arrivalsFailedRps = randomTimeoutRps + overflow / tickSeconds;
 
   // Latency of the requests that did NOT time out. Among those, the wait is
@@ -442,6 +517,7 @@ export function queueTick(input: QueueTickInput): QueueTickResult {
     servedRps,
     failedRps: arrivalsFailedRps + expired / tickSeconds,
     timeoutFraction: arrivals > 0 ? Math.min(1, arrivalsFailedRps / arrivals) : 0,
+    wastedShare,
     backlog: newBacklog,
     backlogWaitMs: waitMs,
     p50LatencyMs: successLatencyMs(0.5),

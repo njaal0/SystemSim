@@ -216,12 +216,13 @@ export const ASSUMPTION_SECTIONS: readonly AssumptionSection[] = [
       },
       {
         id: "free-timeouts",
-        heading: "Work for a request that timed out is free",
+        heading: "Work for a request that timed out is free by default",
         text:
-          "A server never wastes time on a request whose caller has already given up. So retries add load and " +
-          "slow recovery, but a retry storm, where retries keep a system down by themselves, cannot happen yet.",
+          "Normally a server here wastes no time on a request whose caller has given up. A scenario can make its " +
+          "database waste some, and then retries can keep it down by themselves (a retry storm). Even then, only " +
+          "requests that do not fit in the queue cost work, so the waste is understated.",
         source: "ADR 0002",
-        sourcePhrase: "Timed-out work is free",
+        sourcePhrase: "Timed-out work is free by default",
       },
       {
         id: "single-hop-retries",

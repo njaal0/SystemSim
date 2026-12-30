@@ -25,6 +25,25 @@ describe("capacityText", () => {
     expect(labelOf({ type: "readReplica", config: { cores: 1 }, state: {} })).toBe("1 core");
   });
 
+  it.each(["database", "readReplica"])("shows how much of a %s's capacity is wasted, only while some is", (type) => {
+    const node = { type, config: { cores: 4 }, state: {} };
+    expect(capacityText(node, { wastedShare: 0.85 })).toEqual({
+      label: "4 cores, 85% wasted",
+      description: "4 cores, 85% of its time spent on requests that had already timed out",
+    });
+    expect(labelOf({ ...node, config: { cores: 1 } }, { wastedShare: 0.999 })).toBe("1 core, 99% wasted");
+    const nothing: unknown[] = [undefined, null, {}, 5, ...[0, -0.1, 1.5, "85%", Number.NaN].map((wastedShare) => ({ wastedShare }))];
+    for (const metrics of nothing) {
+      expect(capacityText(node, metrics as never)).toEqual({ label: "4 cores", description: "4 cores" });
+    }
+  });
+
+  it("keeps the longest wasted line within the limit, at the 64 cores an upgrade can reach", () => {
+    const longest = labelOf({ type: "database", config: { cores: 64 }, state: {} }, { wastedShare: 1 });
+    expect(longest).toBe("64 cores, 100% wasted");
+    expect(longest?.length ?? 0).toBeLessThanOrEqual(NODE_TEXT_MAX_CHARS);
+  });
+
   it("shows a load balancer's shedding only while it turns reads away", () => {
     const lb = (shedReadShare: unknown) => capacityText({ type: "loadBalancer", config: { latencyMs: 1, shedReadShare }, state: {} });
     expect(lb(0.6)).toEqual({

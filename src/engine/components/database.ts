@@ -12,6 +12,7 @@
 
 import { z } from "zod";
 
+import { MAX_ABANDONED_WORK_SHARE } from "../queueing.ts";
 import { MAX_SERVERS } from "../scenario/limits.ts";
 import { healthEffect } from "./health.ts";
 import { EMPTY_QUEUE, mixedQueueTick, type QueueState } from "./mixedQueue.ts";
@@ -39,6 +40,15 @@ export const DatabaseConfigSchema = z.strictObject({
   timeoutMs: z.number().positive().default(5_000),
   /** Disk space for the data and its indexes, in GB. Only affects cost. */
   storageGb: z.number().positive().default(100),
+  /**
+   * How much of a query's work the database still does when the caller has
+   * given up waiting for it. 0: it skips abandoned queries, because the
+   * caller cancels them or sends its deadline along. Above 0: nobody tells
+   * the database, so it spends time on answers that are thrown away. With
+   * retries on the edge into it, that can keep it overloaded after the
+   * original problem is gone (a retry storm).
+   */
+  abandonedWorkShare: z.number().min(0).max(MAX_ABANDONED_WORK_SHARE).default(0),
 });
 
 export type DatabaseConfig = z.infer<typeof DatabaseConfigSchema>;
@@ -58,6 +68,7 @@ export const database: ComponentType<DatabaseConfig, QueueState> = {
       state,
       tickSeconds,
       timeoutMs: config.timeoutMs,
+      abandonedWorkShare: config.abandonedWorkShare,
     });
     return {
       state: queue.state,
@@ -68,6 +79,7 @@ export const database: ComponentType<DatabaseConfig, QueueState> = {
       latency: queue.latency,
       utilisation: queue.utilisation,
       backlog: queue.backlog,
+      wastedShare: queue.wastedShare,
     };
   },
 

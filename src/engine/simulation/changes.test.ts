@@ -382,7 +382,7 @@ describe("actions", () => {
       { kind: "choice", text: "Cut the database off" },
       {
         kind: "note",
-        text: `${inFlight.toFixed(1)} requests per second that were waiting to be retried failed, because the connection they were retrying was removed.`,
+        text: `${inFlight.toFixed(1)} requests per second that were waiting to be retried failed, because this change cancelled their retries.`,
       },
     ]);
     expect(metrics.failedRps).toBeCloseTo(inFlight, 6);

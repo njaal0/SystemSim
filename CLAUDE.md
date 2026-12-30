@@ -78,7 +78,7 @@ public/       favicon, share image (og-image.png) and CNAME, copied into the bui
 | `scenario/` | The versioned scenario format: zod schema, graph checks, migrations, size limits (`limits.ts`), request classes on edges (`edgeClasses.ts`) |
 | `components/` | One `ComponentType` contract and a single registry: load balancer (which can shed a share of reads), app server, cache, database, read replica |
 | `simulation/` | The core: per-tick graph evaluation, routing by request class, retries, operations (the only implementation of their rules: `createSimulation` checks a scenario's incidents by replaying them through it), incidents (marked `noEffect` when they change nothing), end-to-end metrics (ADR 0004). It never names a component type, which `tests/simulation-genericity.test.ts` enforces |
-| `choices/` | User choices as recipes that produce operations: add app server, upgrade database, add index, add cache, add read replica, restart cache, shed browsing and stop shedding |
+| `choices/` | User choices as recipes that produce operations: add app server, upgrade database, add index, add cache, add read replica, restart cache, shed browsing, stop shedding, stop retries and skip abandoned requests |
 
 **Inside the UI (ADR 0005):**
 
@@ -109,14 +109,16 @@ public/       favicon, share image (og-image.png) and CNAME, copied into the bui
 - `docs/design/step-4-cold-cache-tasks.md`: the step 4 task list, its decisions and done checks.
 - `docs/design/step-5-launch-tasks.md`: the step 5 task list, its decisions and done checks, and the manual steps for going live (Pages settings and the DNS record).
 - `docs/design/ui-refresh-tasks.md`: the UI refresh (step 5b) task list, its decisions and done checks.
+- `docs/design/retry-storm-tasks.md`: the retry storm's task list, its model decisions and done checks.
 
 ## Scenarios
 
-Cold cache and Growing pains use an online shop: reads are "Browse products" and writes are "Place order". Ticket release uses a ticket shop ("Browse events", "Buy tickets"). The format supports other apps through the scenario's `app` labels, so the choices' texts name no particular app.
+Cold cache, Growing pains and Retry storm use an online shop: reads are "Browse products" and writes are "Place order". Ticket release uses a ticket shop ("Browse events", "Buy tickets"). The format supports other apps through the scenario's `app` labels, so the choices' texts name no particular app.
 
 - **Cold cache:** steady high load. The cache fails and exposes an undersized database that is already indexed. Something goes wrong after about 20 seconds of playback. The cache comes back by itself at tick 120, empty. Responses, each with its own cost and side effects: restart the cache (back sooner, but cold, so the database stays overloaded while it warms), shed browsing (the database copes and no order fails, but more requests are turned away in total than doing nothing loses to timeouts, and it stays on until stopped), a read replica (most of the overload goes, but the database stays just above 100% because every order still reaches it), a bigger database (fixes it, costs more), or an app server (does not help).
 - **Growing pains:** 1,000 to 20,000 users. The database becomes the bottleneck. Adding app servers does not help; an index, a cache, a read replica or a bigger database each help, with different costs and side effects. A replica only buys time until growth overtakes it.
 - **Ticket release:** a sale opens at tick 90 (30 seconds of playback) and 2,000 users become 30,000 for 120 ticks. Both the app servers and the database are too small, so no single choice is enough, and app servers alone only move the limit to the database. Two app servers plus a bigger database get through it if made before the sale; with a cache instead, only if it also has time to warm up. Made 30 ticks into the sale, both lose requests, the cache more. A replica instead leaves the database just above 100%. Shedding browsing from the moment the sale opens keeps every purchase fast and costs no money, but turns away more than doing nothing loses.
+- **Retry storm:** steady load at 80% of the database's capacity, 3 retries on `app -> db`, a 1 s database timeout and a database that still does 30% of the work of each request that has timed out (`abandonedWorkShare`; the outcome depends on this illustrative number: at 0.2 there is no lasting storm, at 0.5 shedding can come too late to end it). A backup job halves its speed from tick 60 to 80, and with no choices about 78% of requests keep failing to the end, although the database is healthy again (a metastable failure). Stopping retries, skipping abandoned requests or a bigger database ends it at any time; more app servers never do. Shedding browsing ends it too, for good, but it must last until about the end of the slowdown, and for at least 3 ticks once the storm is running. The storm needs the short timeout: with a long one the queue absorbs the retries (ADR 0002, item 7).
 
 `src/scenarios/scenarios.test.ts` checks each story by comparing outcomes, e.g. that a cache gives fewer errors than an index. `scenarios.calibration.test.ts` records the exact numbers. Updating it is expected when the model is tuned.
 
@@ -133,8 +135,8 @@ Build order:
 6. Side-by-side comparison.
 7. More scenarios, being built before step 6 (Njål, 2026-12-30):
    - **Ticket release** (sudden spike): done, with no engine change.
-   - **Retry storm:** next. Needs wasted work in the engine first (see Known follow-ups).
-   - **Premature microservices:** needs network time between components first, which is zero today.
+   - **Retry storm:** done, with wasted work in the engine. Tasks are in `docs/design/retry-storm-tasks.md`.
+   - **Premature microservices:** next. It needs network time between components first, which is zero today.
 8. Sandbox: the visitor sets up the system instead of picking a scenario. First version: app presets, users, app servers, cache and database size, with a shareable link, all as a form that builds an ordinary scenario. Later: database types (kinds, not brands, unless the numbers have a source) and deployment (zones, failover, autoscaling, startup delays).
 
 **Done when, for the first version:**
@@ -161,12 +163,12 @@ Build order:
 
 ## Known follow-ups
 
-- **Wasted work and retry storms.** Timed-out work currently costs the server nothing, so retries add load and slow recovery but cannot cause a retry storm. This must be modelled before the retry-storm scenario (ADR 0002). It is also why load shedding looks worse in Cold cache than it often is in real outages.
+- **Wasted work is partly modelled.** It is off by default and only the database and read replica have it (`abandonedWorkShare`); only the queue's overflow costs work (ADR 0002, item 7). Cold cache, Growing pains and Ticket release leave it off, which is also why load shedding looks worse there than it often is in real outages.
+- **Retries have no backoff or budget.** Stopping them altogether is the only choice, although real systems more often limit them.
 - **Assumptions page.** Every model simplification lives in ADR 0002's list (and ADR 0004's consequences); the in-app page (`src/ui/assumptions/content.ts`) must have an entry for each, which `content.test.ts` checks.
 - **Scaling down.** No choice removes app servers or shrinks the database, so in Ticket release the extra capacity still costs money after the sale.
-- **Scenario picker.** One row of buttons fits three scenarios; four or five need another layout.
 - **Delayed choices.** Upgrades and other choices take effect instantly. A provisioning delay or failover would be more realistic, and would make upgrading the database less of an instant fix in Cold cache.
-- **UI:** a phone-width diagram scrolls sideways inside its panel; a vertical layout would avoid that. Two arcs over the same columns would overlap (no scenario has one yet). The graphs' dash patterns are not rebuilt if the screen's pixel density changes. With a replica, the labels on the edges to the database and the replica sit tightly between the two sloping lines (a halo keeps them readable; `e2e/layout.spec.ts`). Below 64em the toolbar wraps, so the diagram can still move down once when a run finishes and "Finished" and "Show run summary" appear; from 64em it does not (`e2e/layout.spec.ts`). The layout's range media queries (`48em <= width < 80em`) need Safari 16.4 or later; older browsers ignore every one of them and show the one-column layout at all widths. Between 48 and 80em the tagline is drawn on a row below the header's controls, out of source order (CSS `order`); it is plain text, so the focus order is unaffected.
+- **UI:** a phone-width diagram scrolls sideways inside its panel; a vertical layout would avoid that. Two arcs over the same columns would overlap (no scenario has one yet). The graphs' dash patterns are not rebuilt if the screen's pixel density changes. With a replica, the labels on the edges to the database and the replica sit tightly between the two sloping lines (a halo keeps them readable; `e2e/layout.spec.ts`). Below 64em the toolbar wraps, so the diagram can still move down once when a run finishes and "Finished" and "Show run summary" appear; from 64em it does not (`e2e/layout.spec.ts`). The layout's range media queries (`48em <= width < 80em`) need Safari 16.4 or later; older browsers ignore every one of them and show the one-column layout at all widths. Between 48 and 80em the tagline is drawn below the scenario picker, out of source order (CSS grid areas); it is plain text, so the focus order is unaffected. From 80em the tagline disappears when the picker leaves it too little room (from about five scenarios at 1280 px).
 - **Floating-point residues.** The engine can report values such as 1e-16 where the answer is exactly zero. The UI handles them: the run summary and the graphs count rates below `NEGLIGIBLE_RPS` (`src/ui/format.ts`) as 0, and the graphs' y scales have a minimum top (`MIN_SCALE_TOP` in `charts/MetricsCharts.tsx`), so a residue sits on the zero line. Snapping them to 0 in the engine would be cleaner.
 - **Revived load is trusted.** `step` re-checks a revived state's graph and ids but not its load pattern or traffic multiplier, so a hand-edited state can still overflow the offered rate. The scenario schema caps both at load.
 - **Removing a node** with a backlog drops those queued requests from the conservation sum. This is documented and pinned by a test.

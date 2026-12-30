@@ -16,6 +16,8 @@ export interface NodeMetrics {
   readonly utilisation: number;
   /** Requests queued at the end of the tick. */
   readonly backlog: number;
+  /** Share of the capacity spent on requests that had already timed out, up to 1. Only present when above 0. */
+  readonly wastedShare?: number;
   /**
    * The node's own latency for successful requests, in ms, for display: the
    * read and write latencies averaged, weighted by what each class served

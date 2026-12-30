@@ -11,6 +11,7 @@
 
 import coldCache from "./cold-cache.json";
 import growingPains from "./growing-pains.json";
+import retryStorm from "./retry-storm.json";
 import ticketRelease from "./ticket-release.json";
 
 /**
@@ -114,6 +115,28 @@ const INTROS: Readonly<Record<string, ScenarioIntro>> = {
     timeScale: "One tick is one second of simulated traffic.",
     accuracy: "Capacities and prices are illustrative, not measured on a real system.",
   },
+  "retry-storm": {
+    setting:
+      "An online shop with 16,000 active users. Reads are “Browse products” (8 in 10 requests) and writes are “Place " +
+      "order”. Requests go through a load balancer to four app servers and one database. The app servers wait at most " +
+      "1 second for the database. If a request fails, they send it again, up to three times. The database does not " +
+      "know when they have stopped waiting, so it still spends some time on those requests.",
+    whatHappens:
+      "The load is steady, and the database is about 80% busy. At tick 60 (20 seconds at normal speed) a backup job " +
+      "slows the database down to half speed. At tick 80 the job is done and the database is back at full speed. " +
+      "There are several ways to respond: stop automatic retries, skip abandoned requests, turn away some browsing " +
+      "(load shedding), upgrade the database server or add an app server. Each has its own cost and side effects. " +
+      "You can make a choice whenever it is offered, and the event log records when you made it.",
+    watch:
+      "Watch the retries on the arrow into the database, and what happens to the errors when the database is back at " +
+      "full speed.",
+    watchMore:
+      "The number of users never changes, so anything above the first attempts on that arrow is retries. While the " +
+      "database spends time on requests that had already timed out, its box says how much of its capacity that takes. " +
+      "Product page views that the load balancer turns away count as errors on the error graph.",
+    timeScale: "One tick is one second of simulated traffic.",
+    accuracy: "Capacities and prices are illustrative, not measured on a real system.",
+  },
 };
 
 function introFor(id: string): ScenarioIntro {
@@ -126,7 +149,7 @@ function introFor(id: string): ScenarioIntro {
  * Cold cache comes first: it goes wrong fastest, so it suits a first-time
  * visitor best.
  */
-export const scenarios: readonly ScenarioEntry[] = [coldCache, growingPains, ticketRelease].map((scenario) => ({
+export const scenarios: readonly ScenarioEntry[] = [coldCache, growingPains, ticketRelease, retryStorm].map((scenario) => ({
   id: scenario.id,
   title: scenario.title,
   summary: scenario.summary,

@@ -60,6 +60,6 @@ export const shedBrowsing: Choice = {
   notes: [
     "Visitors who are turned away may leave, or come back later. The simulator does not model them coming back.",
     "It stays on until you stop it, also after the problem is gone.",
-    "Turned-away views count as failed requests, so the error rate goes up while it is on.",
+    "Turned-away views count as failed requests, so the error rate stays above zero while it is on, even when everything else works.",
   ],
 };

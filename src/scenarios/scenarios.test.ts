@@ -12,6 +12,7 @@ import { describe, expect, it } from "vitest";
 import { handle, type TickMetrics } from "../engine";
 import coldCache from "./cold-cache.json";
 import growingPains from "./growing-pains.json";
+import retryStorm from "./retry-storm.json";
 import ticketRelease from "./ticket-release.json";
 import { ASSUMED_TICKS_PER_SECOND, getScenario, LATENCY_TARGET_MS, scenarios } from "./index.ts";
 import { at, db, firstTick, looksWrong, outcome, run, runSchedule, type Outcome } from "./scenarioRuns.ts";
@@ -49,11 +50,12 @@ function expectClearRanking(ranked: readonly Outcome[], measure: keyof Outcome, 
 }
 
 describe("scenario list", () => {
-  it("lists Cold cache first (it goes wrong fastest), then Growing pains and Ticket release, with titles and summaries", () => {
+  it("lists Cold cache first (it goes wrong fastest), then Growing pains, Ticket release and Retry storm, with titles and summaries", () => {
     expect(scenarios.map(({ id, title, summary }) => ({ id, title, summary }))).toEqual([
       { id: "cold-cache", title: "Cold cache", summary: coldCache.summary },
       { id: "growing-pains", title: "Growing pains", summary: growingPains.summary },
       { id: "ticket-release", title: "Ticket release", summary: ticketRelease.summary },
+      { id: "retry-storm", title: "Retry storm", summary: retryStorm.summary },
     ]);
   });
 
@@ -86,7 +88,7 @@ describe("scenario list", () => {
 describe("intro facts match the scenario files", () => {
   // The intros repeat numbers from the JSON in words. These checks read the
   // numbers from the files, so changing a file without its intro fails here.
-  const NUMBER_WORDS: Readonly<Record<number, string>> = { 4: "four", 6: "six" };
+  const NUMBER_WORDS: Readonly<Record<number, string>> = { 3: "three", 4: "four", 6: "six" };
   const FOLD_WORDS: Readonly<Record<number, string>> = { 15: "fifteen times", 20: "twentyfold" };
   const users = (count: number) => `${count.toLocaleString("en-US")} active users`;
   const introText = (id: string) => {
@@ -122,6 +124,7 @@ describe("intro facts match the scenario files", () => {
   it.each([
     ["Cold cache", coldCache],
     ["Ticket release", ticketRelease],
+    ["Retry storm", retryStorm],
   ])("%s: names every choice the scenario offers, so none is singled out by leaving it out", (title, scenario) => {
     const text = introText(scenario.id).toLowerCase();
     const loaded = handle(null, { type: "load", scenario }).events.find((event) => event.type === "loaded");
@@ -146,6 +149,29 @@ describe("intro facts match the scenario files", () => {
     expect(text).toContain(`${ticketRelease.load.readRatio * 10} in 10 requests`);
     expect(text).toContain(`tick ${atTick} (${atTick / ASSUMED_TICKS_PER_SECOND} seconds at normal speed)`);
     expect(text).toContain(`tick ${atTick + durationTicks} the sale is over`);
+  });
+
+  it("Retry storm: users, app servers, timeout, retries, load, and when the slowdown starts and ends", () => {
+    const text = introText("retry-storm");
+    const [slow, back] = retryStorm.incidents;
+    const database = retryStorm.architecture.nodes.find((node) => node.id === "db")?.config;
+    const retries = retryStorm.architecture.edges.find((edge) => edge.to === "db")?.retries;
+    if (slow === undefined || back === undefined || retries === undefined) throw new Error("no incident or retries");
+
+    expect(text).toContain(users(retryStorm.load.users.users));
+    expect(text).toContain(`${retryStorm.load.readRatio * 10} in 10 requests`);
+    expect(text).toContain(`${NUMBER_WORDS[appServers(retryStorm.architecture.nodes)] ?? "?"} app servers`);
+    expect(database).toMatchObject({ timeoutMs: 1000 });
+    expect(text).toContain("at most 1 second for the database");
+    expect(text).toContain(`up to ${NUMBER_WORDS[retries] ?? "?"} times`);
+    expect(db(at(run(retryStorm), slow.atTick - 1)).utilisation).toBeCloseTo(0.8, 6);
+    expect(text).toContain("about 80% busy");
+    expect(text).toContain(`tick ${slow.atTick} (${slow.atTick / ASSUMED_TICKS_PER_SECOND} seconds at normal speed)`);
+    expect(slow.operations).toEqual([{ op: "setHealth", node: "db", health: "degraded", factor: 0.5 }]);
+    expect(text).toContain("to half speed");
+    expect(text).toContain(`tick ${back.atTick} the job is done`);
+    expect(back.operations).toEqual([{ op: "setHealth", node: "db", health: "up" }]);
+    expect(retryStorm.summary).toContain(`for ${back.atTick - slow.atTick} seconds`);
   });
 
   it("Growing pains: growth, app servers, read share and the time scale", () => {
@@ -774,6 +800,150 @@ describe("Ticket release", () => {
     }
     expect(o(shedding).finalCostUsd).toBe(o(none()).finalCostUsd);
     expect(failed(shedding)).toBeGreaterThan(failed(none()));
+  });
+});
+
+describe("Retry storm", () => {
+  // 800 rps (640 reads, 160 writes) steadily; the db (4 cores, 4 ms) handles
+  // 1,000 rps. At half speed (ticks 60 to 79) it handles 500, so requests time
+  // out and are sent up to 4 times, and 0.3 of a timed-out request's work is
+  // still done. After tick 80 the retries alone keep it over capacity. All
+  // the recorded numbers are in scenarios.calibration.test.ts.
+  const [SLOW, BACK] = retryStorm.incidents.map((incident) => incident.atTick) as [number, number];
+  const LAST = retryStorm.timeline.durationTicks - 1;
+  /** When the choices are tried: in the slowdown, soon after it, and long after it. */
+  const TIMINGS = [61, 90, 150] as const;
+  const ENDS_THE_STORM = ["stopRetries", "skipAbandonedRequests", "upgradeDatabase"] as const;
+  const none = () => run(retryStorm);
+  const failed = (metrics: TickMetrics[]) => o(metrics).failedRequestSeconds;
+  const shedFor = (from: number, to: number) => runSchedule(retryStorm, [[from, ["shedBrowsing"]], [to, ["stopShedding"]]]);
+  /** The last tick in which something looked wrong to a visitor. */
+  const lastWrong = (metrics: TickMetrics[]) => metrics.filter(looksWrong).at(-1)?.tick ?? -1;
+  /** Healthy for the rest of the run, from 10 ticks after `tick` at the latest. */
+  const expectHealthyAfter = (metrics: TickMetrics[], tick: number) => {
+    expect(lastWrong(metrics)).toBeLessThanOrEqual(tick + 10);
+    expect(at(metrics, LAST).errorRate).toBeLessThan(NO_ERRORS);
+    expect(db(at(metrics, LAST)).wastedShare).toBeUndefined();
+  };
+  /** The storm is still going at the last tick. */
+  const expectStormAtTheEnd = (metrics: TickMetrics[]) => {
+    const final = at(metrics, LAST);
+    expect(final.errorRate).toBeGreaterThan(0.7);
+    expect(final.retryRps).toBeGreaterThan(final.offeredRps.total);
+    expect(db(final).wastedShare).toBeGreaterThan(0.7);
+  };
+  /** The same file with other retries or another share of abandoned work. */
+  const variant = (id: string, { retries = 3, abandonedWorkShare = 0.3 }) => {
+    const { nodes, edges } = retryStorm.architecture;
+    return {
+      ...retryStorm,
+      id,
+      architecture: {
+        ...retryStorm.architecture,
+        nodes: nodes.map((node) => (node.id === "db" ? { ...node, config: { ...node.config, abandonedWorkShare } } : node)),
+        edges: edges.map((edge) => (edge.to === "db" ? { ...edge, retries } : edge)),
+      },
+    };
+  };
+
+  it("is healthy until the db slows down, and goes wrong within 60 s of playback", () => {
+    const wrong = firstTick(none(), looksWrong);
+    expect(wrong).toBeGreaterThanOrEqual(SLOW);
+    expect(wrong).toBeLessThanOrEqual(FIRST_VISIT_TICKS);
+    // Latency first; errors a few ticks later, when the retries run out.
+    const errors = firstTick(none(), (m) => m.errorRate > 0.01);
+    expect(errors).toBeGreaterThan(wrong);
+    expect(errors).toBeLessThan(BACK);
+  });
+
+  it("with no choices, errors last to the final tick although the db is back at full speed and the load never changed", () => {
+    for (const m of none().slice(BACK)) {
+      expect(db(m).health.status).toBe("up");
+      expect(m.offeredRps.total).toBeCloseTo(800, 6);
+      expect(m.errorRate).toBeGreaterThan(0.5);
+      expect(db(m).utilisation).toBeGreaterThan(2);
+    }
+    expectStormAtTheEnd(none());
+    // A partial outage: some requests still succeed.
+    expect(at(none(), LAST).completedRps).toBeGreaterThan(100);
+  });
+
+  it("the app servers are not the bottleneck", () => {
+    for (const m of none()) expect(m.nodes["app"]?.utilisation).toBeLessThan(0.7);
+  });
+
+  it.each([
+    ["without retries", variant("no-retries", { retries: 0 })],
+    ["with a db that skips abandoned requests", variant("no-waste", { abandonedWorkShare: 0 })],
+  ])("%s, the same slowdown hurts but recovers by itself", (_, scenario) => {
+    const metrics = run(scenario);
+    expect(failed(metrics)).toBeGreaterThan(1000);
+    expectHealthyAfter(metrics, BACK);
+  });
+
+  describe.each(ENDS_THE_STORM)("%s", (choice) => {
+    it.each(TIMINGS)("at tick %i ends the storm, once the db is also back at full speed", (tick) => {
+      expectHealthyAfter(run(retryStorm, [choice], tick), Math.max(tick, BACK));
+    });
+
+    it("loses more requests the later it is made (ticks 61, 90 and 150), and fewer than no choice", () => {
+      const [early, soon, late] = TIMINGS.map((tick) => failed(run(retryStorm, [choice], tick)));
+      expect(soon).toBeGreaterThan((early ?? Number.NaN) + 5000);
+      expect(late).toBeGreaterThan(2 * (soon ?? Number.NaN));
+      expect(late).toBeLessThan(0.5 * failed(none()));
+    });
+  });
+
+  it("only the upgrade costs money", () => {
+    const cost = (choice: string) => o(run(retryStorm, [choice], 90)).finalCostUsd;
+    expect(cost("upgradeDatabase")).toBeGreaterThan(o(none()).finalCostUsd);
+    expect(cost("stopRetries")).toBe(o(none()).finalCostUsd);
+    expect(cost("skipAbandonedRequests")).toBe(o(none()).finalCostUsd);
+  });
+
+  it("stopping retries in the storm fails every request that was waiting for one, at once", () => {
+    const stopped = run(retryStorm, ["stopRetries"], 90);
+    expect(at(stopped, 90).failedRps).toBeGreaterThan(2 * at(none(), 90).failedRps);
+    expect(at(stopped, 92).errorRate).toBeLessThan(0.01);
+  });
+
+  it.each(TIMINGS)("adding an app server at tick %i does not help: the db is the bottleneck", (tick) => {
+    const metrics = run(retryStorm, ["addAppServer"], tick);
+    expectStormAtTheEnd(metrics);
+    expect(failed(metrics)).toBeCloseTo(failed(none()), 3);
+    expect(o(metrics).finalCostUsd).toBeGreaterThan(o(none()).finalCostUsd);
+  });
+
+  it.each([
+    [61, 100],
+    [90, 100],
+    [150, 160],
+  ])("turning away browsing from tick %i to tick %i, past the slowdown, ends the storm for good", (from, to) => {
+    const metrics = shedFor(from, to);
+    expectHealthyAfter(metrics, to);
+    // All traffic is let through again, and the db copes with it.
+    expect(at(metrics, LAST).completedRps).toBeCloseTo(800, 3);
+    expect(failed(metrics)).toBeLessThan(0.5 * failed(none()));
+  });
+
+  it("letting browsing back in while the db is still slow (tick 71) brings the storm back, and it stays", () => {
+    // While shedding was on, the slow db was only just over capacity.
+    expect(db(at(shedFor(61, 71), 70)).utilisation).toBeLessThan(1.1);
+    expectStormAtTheEnd(shedFor(61, 71));
+  });
+
+  it("turning away browsing for a single tick in the storm (tick 90) is too short to end it", () => {
+    expectStormAtTheEnd(shedFor(90, 91));
+  });
+
+  it.each(TIMINGS)("turning away browsing from tick %i and never stopping ends the storm, but keeps turning views away", (tick) => {
+    const metrics = run(retryStorm, ["shedBrowsing"], tick);
+    const final = at(metrics, LAST);
+    expect(db(final).utilisation).toBeLessThan(1);
+    expect(db(final).wastedShare).toBeUndefined();
+    // Only browsing is turned away: no order fails.
+    expect(final.failedRps).toBeCloseTo(0.6 * final.offeredRps.read, 3);
+    expect(failed(metrics)).toBeLessThan(failed(none()));
   });
 });
 

@@ -1,6 +1,6 @@
 /* The app shell: the top bar, the grid of panels, and the console look the
    panels share (1 px borders and small radii, small capital labels, compact
-   ghost buttons, segmented controls, one accent colour, monospaced numbers).
+   ghost buttons, segmented speeds, one accent colour, monospaced numbers).
    Every value comes from the design tokens in tokens.css, which switch with
    the theme. The run summary and the assumptions page have stylesheets of
    their own (debrief/RunDebrief.css, assumptions/AssumptionsPage.css).
@@ -12,14 +12,18 @@
 
    The top bar runs the full width of the window; from 48em its content lines
    up with the main column (at most 100rem, centred).
-   - Below 48em: the brand and the scenario switch on one row, the links and
-     the theme switch on the next. The tagline is hidden, to save height.
-   - From 48em: brand, scenario switch, links and theme switch on one row,
-     the tagline on a row below them.
-   - From 80em: all on one row, the tagline right after the brand.
-   Everything is drawn in source order except the tagline between 48em and
-   80em (the one `order` below). It is plain text, so the focus order still
-   matches what is shown at every width.
+   - Below 48em: the brand, then the scenario picker as a grid of equal
+     columns (two on most phones), then the links and the theme switch. The
+     tagline is hidden, to save height.
+   - From 48em: two rows. The brand and the picker, then the tagline, the
+     links and the theme switch, so the picker has nearly the whole width.
+   - From 80em: all on one row, the tagline right after the brand. The
+     tagline gives way as scenarios are added: it wraps to two lines, then
+     disappears when even those do not fit (a container query, below).
+   At every width the picker's buttons wrap to another row rather than widen
+   the page. Everything is drawn in source order except the tagline between
+   48em and 80em (placed by grid area). It is plain text, so the focus order
+   still matches what is shown at every width.
 
    The main column:
    - Below 64em (phones and tablets): one column, in the order intro,
@@ -119,7 +123,8 @@ body {
 }
 
 /* Buttons: compact ghost buttons by default; .button--primary for the main
-   action; .segmented__option for a joined segmented control. Soft-disabled
+   action; .segmented__option for a joined segmented control; .picker__button for
+   the scenario picker. Soft-disabled
    buttons (aria-disabled, see softDisabled.ts) stay focusable, so they keep
    the focus ring. */
 .app button {
@@ -167,16 +172,13 @@ body {
   cursor: not-allowed;
 }
 
-/* Segmented controls (the scenario switch, the speeds): joined buttons,
-   always on one row, so the first and last keep their rounded outer
-   corners. The selected one is marked by its accent border, text and fill,
-   and announced by aria-pressed. */
+/* Segmented control (the speeds): joined buttons, always on one row, so the
+   first and last keep their rounded outer corners. */
 .segmented {
   display: flex;
   flex-wrap: nowrap;
   margin: 0;
   padding: 0;
-  list-style: none;
 }
 
 .app .segmented__option {
@@ -184,23 +186,22 @@ body {
   white-space: nowrap;
 }
 
-.app .segmented > * + * .segmented__option,
 .app .segmented > .segmented__option + .segmented__option {
   margin-left: -1px;
 }
 
-.app .segmented > :first-child .segmented__option,
 .app .segmented > .segmented__option:first-child {
   border-radius: var(--radius-sm) 0 0 var(--radius-sm);
 }
 
-.app .segmented > :last-child .segmented__option,
 .app .segmented > .segmented__option:last-child {
   border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
 }
 
-.app .segmented__option[aria-pressed="true"],
-.app .segmented__option[aria-pressed="true"]:hover:not(:disabled):not([aria-disabled="true"]) {
+/* The selected speed or scenario: accent border, text and fill, and announced
+   by aria-pressed. */
+.app :is(.segmented__option, .picker__button)[aria-pressed="true"],
+.app :is(.segmented__option, .picker__button)[aria-pressed="true"]:hover:not(:disabled):not([aria-disabled="true"]) {
   font-weight: 600;
   color: var(--colour-accent);
   background: var(--colour-surface-subtle);
@@ -250,12 +251,30 @@ body {
   display: none;
   margin: 0;
   font-size: var(--font-size-xs);
+  line-height: 1.25;
   color: var(--colour-text-muted);
 }
 
-/* On a phone the scenario switch has a row of its own below the brand, and
-   the theme switch sits at the end of the links' row. */
+/* The scenario picker: separate buttons rather than a joined control, so
+   they can take more than one row. On a phone it has rows of its own, in as
+   many equal columns as fit. */
+.app__picker {
+  flex-basis: 100%;
+}
+
+.picker {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
 .app .picker__button {
+  width: 100%;
+  /* As tall as its row, if a long title beside it takes two lines. */
+  height: 100%;
   padding-inline: var(--space-2);
 }
 
@@ -314,8 +333,9 @@ body {
     display: block;
   }
 
-  .app .picker__button {
-    padding-inline: var(--space-3);
+  .picker {
+    display: flex;
+    flex-wrap: wrap;
   }
 
   .app__links {
@@ -328,16 +348,40 @@ body {
   }
 }
 
-/* The tagline on a row of its own, below the others. */
+/* Two rows: the picker beside the brand, everything else below. */
 @media (48em <= width < 80em) {
+  .app__header {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
+    grid-template-areas:
+      "title picker picker picker"
+      "tagline tagline links theme";
+  }
+
+  .app__title {
+    grid-area: title;
+  }
+
   .app__tagline {
-    order: 1;
-    flex-basis: 100%;
+    grid-area: tagline;
+  }
+
+  .app__picker {
+    grid-area: picker;
+  }
+
+  .app__links {
+    grid-area: links;
+  }
+
+  .app .theme-toggle {
+    grid-area: theme;
   }
 }
 
-/* All on one row, the tagline right after the brand. Only the tagline wraps
-   (to two lines) when the row is tight; the links stay on one. */
+/* All on one row. The tagline only gets the room the others leave (its basis
+   is 0), up to its text on one line (27rem), so it gives way before the
+   picker wraps. The links stay on one line. */
 @media (width >= 80em) {
   .app__header {
     flex-wrap: nowrap;
@@ -351,12 +395,28 @@ body {
   }
 
   .app__tagline {
+    flex: 1 1 0;
+    min-width: 0;
+    max-width: 27rem;
+    container-type: inline-size;
+  }
+
+  .app__tagline-text {
+    display: block;
     padding-left: var(--space-4);
     border-left: 1px solid var(--colour-border);
   }
 
   .app__picker {
-    margin-left: var(--space-2);
+    flex-basis: auto;
+  }
+}
+
+/* Too narrow for two lines: no tagline. Below 80em it is no container, so
+   this never applies there. */
+@container (width < 15.5rem) {
+  .app__tagline-text {
+    display: none;
   }
 }
 
