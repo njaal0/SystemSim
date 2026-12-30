@@ -40,7 +40,7 @@ interface AssumptionSection {
 export const ASSUMPTIONS_INTRO =
   "SystemSim is a simplified model. It shows how a system behaves under load and failure, and why, " +
   "but its numbers are not measurements. This page lists what the model assumes and what it leaves out. " +
-  "The model knows only two kinds of request: reads (\"Browse products\") and writes (\"Place order\"). " +
+  "The model knows only two kinds of request: reads (such as \"Browse products\") and writes (such as \"Place order\"). " +
   "Each entry names where it is written down in the source code: an architecture decision record (ADR) " +
   "or the project notes.";
 
@@ -292,6 +292,15 @@ export const ASSUMPTION_SECTIONS: readonly AssumptionSection[] = [
           "often try again a little later.",
         source: "ADR 0002",
         sourcePhrase: "Visitors turned away by load shedding never come back later.",
+      },
+      {
+        id: "no-contention",
+        heading: "Buyers never compete for the same seat",
+        text:
+          "In a real ticket sale, many people try to buy the same few seats, and the database makes them wait for " +
+          "each other. Here every purchase costs the same, so a real sale would be harder on the database.",
+        source: "ADR 0002",
+        sourcePhrase: "Requests never compete for the same data: no row locks and no contention.",
       },
     ],
   },

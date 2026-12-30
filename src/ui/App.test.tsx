@@ -387,7 +387,7 @@ describe("App", () => {
     render(<App />);
 
     const expected = {
-      Scenario: ["Cold cache", "Growing pains"],
+      Scenario: ["Cold cache", "Growing pains", "Ticket release"],
       Playback: ["Play", "Step one tick", "Reset", "Speed 1×", "Speed 2×", "Speed 4×", "Speed 8×"],
     };
     for (const [region, names] of Object.entries(expected)) {
@@ -570,10 +570,10 @@ describe("App", () => {
       const panel = within(choicesPanel());
       const expected: Array<[string, RegExp]> = [
         ["Add an app server", /^Run one more instance of the application/],
-        ["Add a database index", /^Index the columns the shop searches by/],
+        ["Add a database index", /^Index the columns the app searches by/],
         ["Add a cache", /^Keep popular reads in memory/],
         ["Upgrade the database server", /^Move the database, and any read replica, to bigger servers/],
-        ["Add a read replica", /^Add a copy of the database that answers product reads/],
+        ["Add a read replica", /^Add a copy of the database that answers reads/],
       ];
       expect(panel.getAllByRole("button")).toHaveLength(5);
       for (const [name, description] of expected) {

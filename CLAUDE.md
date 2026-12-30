@@ -112,10 +112,11 @@ public/       favicon, share image (og-image.png) and CNAME, copied into the bui
 
 ## Scenarios
 
-Both use an online shop: reads are "Browse products" and writes are "Place order". The format supports other apps through the scenario's `app` labels.
+Cold cache and Growing pains use an online shop: reads are "Browse products" and writes are "Place order". Ticket release uses a ticket shop ("Browse events", "Buy tickets"). The format supports other apps through the scenario's `app` labels, so the choices' texts name no particular app.
 
 - **Cold cache:** steady high load. The cache fails and exposes an undersized database that is already indexed. Something goes wrong after about 20 seconds of playback. The cache comes back by itself at tick 120, empty. Responses, each with its own cost and side effects: restart the cache (back sooner, but cold, so the database stays overloaded while it warms), shed browsing (the database copes and no order fails, but more requests are turned away in total than doing nothing loses to timeouts, and it stays on until stopped), a read replica (most of the overload goes, but the database stays just above 100% because every order still reaches it), a bigger database (fixes it, costs more), or an app server (does not help).
 - **Growing pains:** 1,000 to 20,000 users. The database becomes the bottleneck. Adding app servers does not help; an index, a cache, a read replica or a bigger database each help, with different costs and side effects. A replica only buys time until growth overtakes it.
+- **Ticket release:** a sale opens at tick 90 (30 seconds of playback) and 2,000 users become 30,000 for 120 ticks. Both the app servers and the database are too small, so no single choice is enough, and app servers alone only move the limit to the database. Two app servers plus a bigger database get through it if made before the sale; with a cache instead, only if it also has time to warm up. Made 30 ticks into the sale, both lose requests, the cache more. A replica instead leaves the database just above 100%. Shedding browsing from the moment the sale opens keeps every purchase fast and costs no money, but turns away more than doing nothing loses.
 
 `src/scenarios/scenarios.test.ts` checks each story by comparing outcomes, e.g. that a cache gives fewer errors than an index. `scenarios.calibration.test.ts` records the exact numbers. Updating it is expected when the model is tuned.
 
@@ -130,12 +131,16 @@ Build order:
 5. **Design pass and launch:** done. Tasks are in `docs/design/step-5-launch-tasks.md`. Design tokens with a contrast test, Playwright browser tests in CI, the run summary (the visitor's run next to no choices, without ranking), the assumptions page at `#assumptions` (checked against the ADRs), share metadata and a favicon, `npm run screenshots`, the README, and a GitHub Pages deploy workflow.
    - **5b. UI refresh:** done. Tasks are in `docs/design/ui-refresh-tasks.md`.
 6. Side-by-side comparison.
-7. More scenarios: ticket release (sudden spike), retry storm, premature microservices.
+7. More scenarios, being built before step 6 (Njål, 2026-12-30):
+   - **Ticket release** (sudden spike): done, with no engine change.
+   - **Retry storm:** next. Needs wasted work in the engine first (see Known follow-ups).
+   - **Premature microservices:** needs network time between components first, which is zero today.
+8. Sandbox: the visitor sets up the system instead of picking a scenario. First version: app presets, users, app servers, cache and database size, with a shareable link, all as a form that builds an ordinary scenario. Later: database types (kinds, not brands, unless the numbers have a source) and deployment (zones, failover, autoscaling, startup delays).
 
 **Done when, for the first version:**
 - It runs in a browser from a public link, without login.
 - A first-time visitor sees something go wrong within about 60 seconds.
-- Both scenarios can be completed, and different choices give clearly different outcomes.
+- Every scenario can be completed, and different choices give clearly different outcomes.
 - The engine tests cover the behaviours below.
 - CI runs on every push.
 - The README opens with a description, a visual and the live link, then explains purpose, architecture and trade-offs.
@@ -158,6 +163,8 @@ Build order:
 
 - **Wasted work and retry storms.** Timed-out work currently costs the server nothing, so retries add load and slow recovery but cannot cause a retry storm. This must be modelled before the retry-storm scenario (ADR 0002). It is also why load shedding looks worse in Cold cache than it often is in real outages.
 - **Assumptions page.** Every model simplification lives in ADR 0002's list (and ADR 0004's consequences); the in-app page (`src/ui/assumptions/content.ts`) must have an entry for each, which `content.test.ts` checks.
+- **Scaling down.** No choice removes app servers or shrinks the database, so in Ticket release the extra capacity still costs money after the sale.
+- **Scenario picker.** One row of buttons fits three scenarios; four or five need another layout.
 - **Delayed choices.** Upgrades and other choices take effect instantly. A provisioning delay or failover would be more realistic, and would make upgrading the database less of an instant fix in Cold cache.
 - **UI:** a phone-width diagram scrolls sideways inside its panel; a vertical layout would avoid that. Two arcs over the same columns would overlap (no scenario has one yet). The graphs' dash patterns are not rebuilt if the screen's pixel density changes. With a replica, the labels on the edges to the database and the replica sit tightly between the two sloping lines (a halo keeps them readable; `e2e/layout.spec.ts`). Below 64em the toolbar wraps, so the diagram can still move down once when a run finishes and "Finished" and "Show run summary" appear; from 64em it does not (`e2e/layout.spec.ts`). The layout's range media queries (`48em <= width < 80em`) need Safari 16.4 or later; older browsers ignore every one of them and show the one-column layout at all widths. Between 48 and 80em the tagline is drawn on a row below the header's controls, out of source order (CSS `order`); it is plain text, so the focus order is unaffected.
 - **Floating-point residues.** The engine can report values such as 1e-16 where the answer is exactly zero. The UI handles them: the run summary and the graphs count rates below `NEGLIGIBLE_RPS` (`src/ui/format.ts`) as 0, and the graphs' y scales have a minimum top (`MIN_SCALE_TOP` in `charts/MetricsCharts.tsx`), so a residue sits on the zero line. Snapping them to 0 in the engine would be cleaner.

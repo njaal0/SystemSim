@@ -349,7 +349,7 @@ describe("shedBrowsing and stopShedding", () => {
 
   it("states the share plainly, and that orders always go through", () => {
     expect(shedBrowsing.description).toBe(
-      'The load balancer turns away 6 in 10 product page views with a "busy, try again soon" page. Orders always go through.',
+      'The load balancer turns away 6 in 10 page views with a "busy, try again soon" page. Writes, such as orders, always go through.',
     );
   });
 
@@ -662,9 +662,9 @@ describe("addReadReplica", () => {
 
   it("notes replication lag, the cost and that writes still go to one database", () => {
     expect(addReadReplica.notes).toEqual([
-      "The copy runs slightly behind the database, so a product page can show a slightly old stock count or price for a moment.",
+      "The copy runs slightly behind the database, so a page can show slightly old data, such as a stock count or a price, for a moment.",
       "It is as big as the database, and costs as much.",
-      "Every order still goes to the one database, so it does not help with writes.",
+      "Every write, such as an order, still goes to the one database, so it does not help with writes.",
     ]);
   });
 });

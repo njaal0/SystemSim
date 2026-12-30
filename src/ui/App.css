@@ -253,12 +253,8 @@ body {
   color: var(--colour-text-muted);
 }
 
-/* On a phone the scenario switch sits at the end of the brand's row, and
-   the theme switch at the end of the links' row. */
-.app__picker {
-  margin-left: auto;
-}
-
+/* On a phone the scenario switch has a row of its own below the brand, and
+   the theme switch sits at the end of the links' row. */
 .app .picker__button {
   padding-inline: var(--space-2);
 }
@@ -318,10 +314,6 @@ body {
     display: block;
   }
 
-  .app__picker {
-    margin-left: 0;
-  }
-
   .app .picker__button {
     padding-inline: var(--space-3);
   }
@@ -344,11 +336,18 @@ body {
   }
 }
 
-/* All on one row, the tagline right after the brand. */
+/* All on one row, the tagline right after the brand. Only the tagline wraps
+   (to two lines) when the row is tight; the links stay on one. */
 @media (width >= 80em) {
   .app__header {
     flex-wrap: nowrap;
     min-height: 3.25rem;
+  }
+
+  .app__links {
+    flex-wrap: nowrap;
+    flex-shrink: 0;
+    white-space: nowrap;
   }
 
   .app__tagline {

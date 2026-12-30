@@ -34,7 +34,7 @@ async function expectNoOverlap(page: Page): Promise<void> {
 test.describe("at phone width (375 × 800)", () => {
   test.use({ viewport: { width: 375, height: 800 } });
 
-  for (const title of ["Cold cache", "Growing pains"] as const) {
+  for (const title of ["Cold cache", "Growing pains", "Ticket release"] as const) {
     test(`${title} does not scroll sideways`, async ({ page }) => {
       await page.goto("/");
       await openScenario(page, title);
@@ -139,7 +139,7 @@ test.describe("diagram labels do not overlap", () => {
 });
 
 test.describe("node text stays inside its own box", () => {
-  for (const title of ["Cold cache", "Growing pains"] as const) {
+  for (const title of ["Cold cache", "Growing pains", "Ticket release"] as const) {
     test(`${title} after a few ticks`, async ({ page }) => {
       await page.goto("/");
       await openScenario(page, title);
@@ -313,7 +313,7 @@ for (const viewport of [
   test.describe(`at ${String(viewport.width)} × ${String(viewport.height)} the diagram stays put`, () => {
     test.use({ viewport });
 
-    for (const title of ["Cold cache", "Growing pains"] as const) {
+    for (const title of ["Cold cache", "Growing pains", "Ticket release"] as const) {
       test(`when the ${title} run finishes`, async ({ page }) => {
         // Up to 600 ticks at 24 a second.
         test.setTimeout(90_000);
@@ -399,7 +399,7 @@ for (const viewport of [
   test.describe(`the diagram in the first screen at ${String(viewport.width)} × ${String(viewport.height)}`, () => {
     test.use({ viewport });
 
-    for (const title of ["Cold cache", "Growing pains"] as const) {
+    for (const title of ["Cold cache", "Growing pains", "Ticket release"] as const) {
       test(`${title} shows the diagram without scrolling, and it fits its panel`, async ({ page }) => {
         await page.goto("/");
         await openScenario(page, title);
@@ -570,6 +570,7 @@ for (const width of [375, 800, 1024, 1280]) {
     expect(boxes.map((box) => box.name)).toEqual([
       "Cold cache",
       "Growing pains",
+      "Ticket release",
       "Assumptions",
       "Source on GitHub",
       "Njål Nordal",

@@ -14,10 +14,11 @@ SystemSim is a browser-based simulator of a small web system: a load balancer, a
 
 It is a pure simulator, not a game: there are no scores, no winning and no random events for drama. It is meant to teach. Every choice has consequences that could happen in a real system, and most have a cost or a side effect as well as a benefit.
 
-Both scenarios use an online shop, where reads are "Browse products" and writes are "Place order":
+The first two scenarios use an online shop, where reads are "Browse products" and writes are "Place order". The third is a ticket shop, with "Browse events" and "Buy tickets":
 
 - **Cold cache.** Steady high load. After about 20 seconds of playback the cache fails and exposes a database that is too small to serve the shop on its own. Restarting the cache, turning away some browsing, adding a read replica and upgrading the database each help in a different way. Adding app servers does not help.
 - **Growing pains.** The shop grows from 1,000 to 20,000 users over about six months. The database becomes the bottleneck. More app servers do not help; an index, a cache, a read replica or a bigger database each do, with different costs and side effects.
+- **Ticket release.** Tickets for a big concert go on sale, and 2,000 users become 30,000 at once. Both the app servers and the database are too small, so fixing one leaves the other as the limit. More app servers with a bigger database get through the sale if they are in place before it opens. With a cache instead, they do too, but the cache also needs time to warm up first.
 
 A visit takes a few minutes. Pick a scenario and press play, and watch the diagram and graphs. Make a choice when something goes wrong; it applies on the next tick and shows up in the diagram and as a marker on the graphs. When the run ends, a run summary puts your run next to the same scenario played with no choices.
 

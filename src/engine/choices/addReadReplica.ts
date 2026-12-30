@@ -1,4 +1,4 @@
-// Add a read replica: a copy of the database that shares the product reads.
+// Add a read replica: a copy of the database that shares the reads.
 //
 // One operation: addNode of a readReplica (components/readReplica.ts) as big
 // as the database (the same cores, service times, timeout and storage), with
@@ -41,7 +41,7 @@ export const addReadReplica: Choice = {
   id: "addReadReplica",
   label: "Add a read replica",
   description:
-    "Add a copy of the database that answers product reads. Reads are shared between the database and the copy; orders still go only to the database.",
+    "Add a copy of the database that answers reads. They are shared between the database and the copy; writes, such as orders, still go only to the database.",
   /** Once: while there is no read replica, and something calls the database directly for every class. */
   isAvailable(state) {
     return firstNodeOfType(state, readReplica.type) === undefined && targets(state) !== undefined;
@@ -61,8 +61,8 @@ export const addReadReplica: Choice = {
     ];
   },
   notes: [
-    "The copy runs slightly behind the database, so a product page can show a slightly old stock count or price for a moment.",
+    "The copy runs slightly behind the database, so a page can show slightly old data, such as a stock count or a price, for a moment.",
     "It is as big as the database, and costs as much.",
-    "Every order still goes to the one database, so it does not help with writes.",
+    "Every write, such as an order, still goes to the one database, so it does not help with writes.",
   ],
 };

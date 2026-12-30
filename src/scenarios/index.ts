@@ -11,6 +11,7 @@
 
 import coldCache from "./cold-cache.json";
 import growingPains from "./growing-pains.json";
+import ticketRelease from "./ticket-release.json";
 
 /**
  * Playback assumption (see docs/design/step-1-engine-tasks.md): the UI plays
@@ -21,7 +22,7 @@ import growingPains from "./growing-pains.json";
 export const ASSUMED_TICKS_PER_SECOND = 3;
 
 /**
- * The illustrative latency target for the shop: an end-to-end p99 above this
+ * The illustrative latency target for every scenario: an end-to-end p99 above this
  * is "too slow" for a visitor. Used by the scenario checks.
  */
 export const LATENCY_TARGET_MS = 500;
@@ -93,6 +94,26 @@ const INTROS: Readonly<Record<string, ScenarioIntro>> = {
       "that point in the growth.",
     accuracy: "Capacities and prices are illustrative, not measured on a real system.",
   },
+  "ticket-release": {
+    setting:
+      "A ticket shop with 2,000 active users on a normal day. Reads are “Browse events” (8 in 10 requests) and " +
+      "writes are “Buy tickets”. Requests go through a load balancer to four app servers and one database.",
+    whatHappens:
+      "At tick 90 (30 seconds at normal speed) the sale opens and 30,000 users are active at once, fifteen times as " +
+      "many. At tick 210 the sale is over and traffic is back to normal. The time of the sale is known, so you can " +
+      "prepare before it opens or respond once it has. There are several ways to do either: add an app server " +
+      "(more than once if you like), add a cache, add a read replica, upgrade the database server or turn away " +
+      "some browsing (load shedding). Each has its own cost and side effects. You can make a choice whenever it is " +
+      "offered, and the event log records when you made it.",
+    watch:
+      "When the sale opens, compare the utilisation of the app servers with that of the database in the diagram.",
+    watchMore:
+      "A part that is over 100% cannot keep up. When more than one is, the one that can handle the fewest requests a " +
+      "second limits how many succeed. After each choice, look at whether the limit has " +
+      "gone or only moved to another part. The monthly cost shows what the system costs to keep running after the sale.",
+    timeScale: "One tick is one second of simulated traffic.",
+    accuracy: "Capacities and prices are illustrative, not measured on a real system.",
+  },
 };
 
 function introFor(id: string): ScenarioIntro {
@@ -105,7 +126,7 @@ function introFor(id: string): ScenarioIntro {
  * Cold cache comes first: it goes wrong fastest, so it suits a first-time
  * visitor best.
  */
-export const scenarios: readonly ScenarioEntry[] = [coldCache, growingPains].map((scenario) => ({
+export const scenarios: readonly ScenarioEntry[] = [coldCache, growingPains, ticketRelease].map((scenario) => ({
   id: scenario.id,
   title: scenario.title,
   summary: scenario.summary,
