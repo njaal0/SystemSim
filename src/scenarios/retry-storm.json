@@ -1,0 +1,61 @@
+{
+  "formatVersion": 1,
+  "id": "retry-storm",
+  "title": "Retry storm",
+  "summary": "Your online shop is busy but healthy. A backup job slows the database down for 20 seconds, and every request that fails is automatically sent again.",
+  "app": {
+    "name": "Online shop",
+    "requestClasses": { "read": "Browse products", "write": "Place order" }
+  },
+  "timeline": { "durationTicks": 300 },
+  "architecture": {
+    "nodes": [
+      { "id": "lb", "type": "loadBalancer", "config": { "latencyMs": 1 } },
+      {
+        "id": "app",
+        "type": "appServer",
+        "config": { "servers": 4, "serviceTimeMs": { "read": 3, "write": 5 }, "timeoutMs": 10000 }
+      },
+      {
+        "id": "db",
+        "type": "database",
+        "config": {
+          "cores": 4,
+          "serviceTimeMs": { "read": 3, "write": 8 },
+          "timeoutMs": 1000,
+          "abandonedWorkShare": 0.3
+        }
+      }
+    ],
+    "edges": [
+      { "from": "lb", "to": "app" },
+      { "from": "app", "to": "db", "retries": 3 }
+    ],
+    "entry": "lb"
+  },
+  "load": {
+    "users": { "pattern": "steady", "users": 16000 },
+    "requestsPerUserPerSecond": 0.05,
+    "readRatio": 0.8
+  },
+  "incidents": [
+    {
+      "atTick": 60,
+      "label": "A backup job slows the database down",
+      "operations": [{ "op": "setHealth", "node": "db", "health": "degraded", "factor": 0.5 }]
+    },
+    {
+      "atTick": 80,
+      "label": "The backup job is done: the database is back at full speed",
+      "operations": [{ "op": "setHealth", "node": "db", "health": "up" }]
+    }
+  ],
+  "availableChoices": [
+    "stopRetries",
+    "skipAbandonedRequests",
+    "shedBrowsing",
+    "stopShedding",
+    "upgradeDatabase",
+    "addAppServer"
+  ]
+}

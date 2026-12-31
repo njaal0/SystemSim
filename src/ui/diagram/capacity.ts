@@ -17,11 +17,12 @@ export type CapacityNode = Pick<SimState["nodes"][number], "type" | "config" | "
 };
 
 /** The parts of a node's tick metrics the capacity line needs. Undefined before the first tick. */
-export type CapacityMetrics = Partial<Pick<NodeMetrics, "servedRps" | "forwardedRps" | "health">> | undefined;
+export type CapacityMetrics = Partial<Pick<NodeMetrics, "servedRps" | "forwardedRps" | "health" | "wastedShare">> | undefined;
 
 /** The capacity line in two forms: short for the node box, a phrase for screen readers. */
 interface CapacityText {
-  /** E.g. "answers 73%, warm". At most 21 characters (NODE_TEXT_MAX_CHARS in layout.ts), so it fits in the box. */
+  /** E.g. "answers 73%, warm". At most 21 characters (NODE_TEXT_MAX_CHARS in layout.ts), so it fits in the box,
+   *  for up to 64 cores, the most any choice gives. */
   readonly label: string;
   /** E.g. "answers 73% of requests and is warm". */
   readonly description: string;
@@ -33,7 +34,10 @@ interface CapacityText {
  * config that is not as expected.
  *
  * - App server: "4 servers" (or "1 server").
- * - Database and read replica: "2 cores" (or "1 core").
+ * - Database and read replica: "2 cores" (or "1 core"). While it spends
+ *   time on requests that had already timed out, how much of it: "4 cores,
+ *   85% wasted" ("4 cores, 85% of its time spent on requests that had
+ *   already timed out").
  * - Load balancer: only while it sheds load, e.g. "sheds 60% of reads"
  *   ("turns away 60% of reads at once; every write goes through").
  * - Cache: the share of requests it answered itself last tick and its
@@ -54,7 +58,7 @@ export function capacityText(node: CapacityNode, metrics?: CapacityMetrics): Cap
     case "database":
     case "readReplica": {
       const cores = countField(node.config, "cores");
-      return cores === undefined ? undefined : same(plural(cores, "core"));
+      return cores === undefined ? undefined : coresText(plural(cores, "core"), metrics);
     }
     case "cache":
       return cacheText(node, metrics);
@@ -63,6 +67,17 @@ export function capacityText(node: CapacityNode, metrics?: CapacityMetrics): Cap
     default:
       return undefined;
   }
+}
+
+/** A database's cores, and the share of its capacity wasted last tick if there was any (NodeMetrics.wastedShare). */
+function coresText(cores: string, metrics: CapacityMetrics): CapacityText {
+  const wasted = shareField(metrics, "wastedShare");
+  if (wasted === undefined || !(wasted > 0)) return same(cores);
+  const shown = formatShare(wasted);
+  return {
+    label: `${cores}, ${shown} wasted`,
+    description: `${cores}, ${shown} of its time spent on requests that had already timed out`,
+  };
 }
 
 /**

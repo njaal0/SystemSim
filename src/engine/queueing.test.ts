@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { MAX_SERVERS } from "./scenario/limits.ts";
 import {
   ERLANG_C_MAX_SERVERS,
+  MAX_ABANDONED_WORK_SHARE,
   MAX_TIMEOUT_MS,
   RHO_MAX,
   backlogWaitMs,
@@ -373,6 +374,105 @@ describe("timeouts", () => {
   });
 });
 
+describe("work wasted on abandoned requests", () => {
+  // κ = 200 rps and H = 190 requests. The tests start with a full queue
+  // (backlog = H), so what must leave the queue is what is admitted, and
+  // nothing has expired.
+  const full: Partial<QueueTickInput> = { timeoutMs: 1000, backlog: 190 };
+  const LOADS = [0, 100, 190, 200, 210, 250, 300, 399, 400, 401, 1000, 1e6];
+
+  it("changes nothing when the share is 0 or invalid", () => {
+    for (const arrivalRps of LOADS) {
+      const free = tick({ ...full, arrivalRps });
+      expect(free.wastedShare).toBe(0);
+      for (const abandonedWorkShare of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
+        expect(tick({ ...full, arrivalRps, abandonedWorkShare })).toStrictEqual(free);
+      }
+    }
+  });
+
+  it("changes nothing while no request overflows", () => {
+    for (const arrivalRps of [0, 100, 150, 190]) {
+      expect(tick({ ...full, arrivalRps, abandonedWorkShare: 0.5 })).toStrictEqual(tick({ ...full, arrivalRps }));
+    }
+    // Overloaded, but the queue still has room for the excess.
+    const filling = { arrivalRps: 300, timeoutMs: 1000, backlog: 0 };
+    expect(tick({ ...filling, abandonedWorkShare: 0.5 })).toStrictEqual(tick(filling));
+  });
+
+  it("solves served + failed = E and served + w · failed = κ", () => {
+    // 1,000 servers, where hardly any request times out at random: κ = 20,000,
+    // H = 19,000 and E = 30,000. By hand, served = (20,000 − 0.5 · 30,000) / 0.5
+    // = 10,000 and failed = 20,000, which wastes 0.5 · 20,000 = half of κ.
+    const result = tick({ servers: 1000, timeoutMs: 1000, backlog: 19_000, arrivalRps: 30_000, abandonedWorkShare: 0.5 });
+    expect(result.servedRps).toBeCloseTo(10_000, 3);
+    expect(result.failedRps).toBeCloseTo(20_000, 3);
+    expect(result.wastedShare).toBeCloseTo(0.5, 6);
+    expect(result.backlog).toBeCloseTo(19_000, 6);
+  });
+
+  it.each([0.1, 0.5, 0.9])("has no jump where the overflow starts, E = κ (w = %f)", (abandonedWorkShare) => {
+    let below = 190;
+    let above = 210;
+    // Close in on the load at which work starts to be wasted.
+    for (let i = 0; i < 60; i++) {
+      const mid = (below + above) / 2;
+      if (tick({ ...full, arrivalRps: mid, abandonedWorkShare }).wastedShare > 0) above = mid;
+      else below = mid;
+    }
+    const before = tick({ ...full, arrivalRps: below - 1e-6, abandonedWorkShare });
+    const after = tick({ ...full, arrivalRps: above + 1e-6, abandonedWorkShare });
+    expect(before.wastedShare).toBe(0);
+    expect(after.wastedShare).toBeGreaterThan(0);
+    for (const key of ["servedRps", "failedRps", "backlog", "wastedShare", "p99LatencyMs"] as const) {
+      expect(Math.abs(after[key] - before[key]), key).toBeLessThan(1e-4);
+    }
+  });
+
+  it("makes goodput fall as load rises, down to 0", () => {
+    let previous = Infinity;
+    for (let arrivalRps = 210; arrivalRps <= 390; arrivalRps += 10) {
+      const served = tick({ ...full, arrivalRps, abandonedWorkShare: 0.5 }).servedRps;
+      expect(served).toBeLessThan(previous);
+      expect(served).toBeGreaterThan(0);
+      previous = served;
+    }
+    // w · E ≥ κ: all the capacity goes to requests that have timed out.
+    const swamped = tick({ ...full, arrivalRps: 450, abandonedWorkShare: 0.5 });
+    expect(swamped.servedRps).toBe(0);
+    expect(swamped.wastedShare).toBe(1);
+    expect(swamped.backlog).toBeCloseTo(190, 9);
+  });
+
+  it.each([0.5, 1, 2])("conserves requests and stays within bounds (t = %f s)", (tickSeconds) => {
+    for (const abandonedWorkShare of [0.1, 0.5, 0.9]) {
+      for (const backlog of [0, 100, 190, 5000]) {
+        for (const arrivalRps of LOADS) {
+          const result = tick({ timeoutMs: 1000, backlog, arrivalRps, abandonedWorkShare, tickSeconds });
+          expectAllFinite(result);
+          for (const value of Object.values(result)) expect(value).toBeGreaterThanOrEqual(0);
+          expect(result.servedRps).toBeLessThanOrEqual(result.capacityRps);
+          expect(result.wastedShare).toBeLessThanOrEqual(1);
+          const inflow = arrivalRps * tickSeconds + backlog;
+          const outflow = (result.servedRps + result.failedRps) * tickSeconds + result.backlog;
+          expect(relativeChange(outflow, inflow)).toBeLessThan(1e-9);
+        }
+      }
+    }
+  });
+
+  it("lowers a share above the maximum to it", () => {
+    const input = { ...full, arrivalRps: 205 };
+    expect(tick({ ...input, abandonedWorkShare: 1 })).toStrictEqual(
+      tick({ ...input, abandonedWorkShare: MAX_ABANDONED_WORK_SHARE }),
+    );
+  });
+
+  it("wastes nothing with zero capacity: there are no servers to waste", () => {
+    expect(tick({ ...full, servers: 0, arrivalRps: 300, abandonedWorkShare: 0.5 }).wastedShare).toBe(0);
+  });
+});
+
 describe("edge cases", () => {
   it("fails fast when capacity is zero", () => {
     for (const down of [{ servers: 0 }, { serviceTimeMs: 0 }]) {
@@ -402,6 +502,7 @@ describe("edge cases", () => {
         "backlog",
         "tickSeconds",
         "timeoutMs",
+        "abandonedWorkShare",
       ] as const) {
         expectAllFinite(tick({ arrivalRps: 150, backlog: 10, [key]: value }));
       }

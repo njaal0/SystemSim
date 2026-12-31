@@ -1,4 +1,4 @@
-// Stop shedding load: the load balancer lets every product page view through
+// Stop shedding load: the load balancer lets every page view through
 // again. One operation: setConfig `shedReadShare: 0` on the load balancer that
 // shedBrowsing.ts acts on (the entry, if it is a load balancer).
 
@@ -8,7 +8,7 @@ import type { Choice } from "./types.ts";
 export const stopShedding: Choice = {
   id: "stopShedding",
   label: "Stop turning away browsing",
-  description: "The load balancer lets every product page view through again.",
+  description: "The load balancer lets every page view through again.",
 
   /** While the load balancer sheds something. */
   isAvailable(state) {
@@ -22,5 +22,5 @@ export const stopShedding: Choice = {
     return [{ op: "setConfig", node: lb.node.id, patch: { shedReadShare: 0 } }];
   },
 
-  notes: ["All product page views reach the servers behind the load balancer again."],
+  notes: ["All page views reach the servers behind the load balancer again."],
 };

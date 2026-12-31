@@ -1,0 +1,45 @@
+{
+  "formatVersion": 1,
+  "id": "ticket-release",
+  "title": "Ticket release",
+  "summary": "Your ticket shop is quiet, but tickets for a big concert go on sale at a time everyone knows. When the sale opens, 30,000 people arrive at once.",
+  "app": {
+    "name": "Ticket shop",
+    "requestClasses": { "read": "Browse events", "write": "Buy tickets" }
+  },
+  "timeline": { "durationTicks": 300 },
+  "architecture": {
+    "nodes": [
+      { "id": "lb", "type": "loadBalancer", "config": { "latencyMs": 1 } },
+      {
+        "id": "app",
+        "type": "appServer",
+        "config": { "servers": 4, "serviceTimeMs": { "read": 3, "write": 5 }, "timeoutMs": 10000 }
+      },
+      {
+        "id": "db",
+        "type": "database",
+        "config": { "cores": 4, "serviceTimeMs": { "read": 3, "write": 8 }, "timeoutMs": 2000 }
+      }
+    ],
+    "edges": [
+      { "from": "lb", "to": "app" },
+      { "from": "app", "to": "db" }
+    ],
+    "entry": "lb"
+  },
+  "load": {
+    "users": { "pattern": "spike", "base": 2000, "peak": 30000, "atTick": 90, "durationTicks": 120 },
+    "requestsPerUserPerSecond": 0.05,
+    "readRatio": 0.8
+  },
+  "incidents": [],
+  "availableChoices": [
+    "addAppServer",
+    "addCache",
+    "addReadReplica",
+    "upgradeDatabase",
+    "shedBrowsing",
+    "stopShedding"
+  ]
+}

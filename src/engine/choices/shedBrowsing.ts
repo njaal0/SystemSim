@@ -1,4 +1,4 @@
-// Shed load: the load balancer turns away part of the product page views.
+// Shed load: the load balancer turns away part of the page views (reads).
 //
 // One operation: setConfig on the ENTRY node, setting `shedReadShare`
 // (components/loadBalancer.ts). That share of reads fails at once with a
@@ -42,8 +42,8 @@ export const shedBrowsing: Choice = {
   id: "shedBrowsing",
   label: "Turn away some browsing",
   description:
-    `The load balancer turns away ${shareInTen} product page views with a "busy, try again soon" page. ` +
-    "Orders always go through.",
+    `The load balancer turns away ${shareInTen} page views with a "busy, try again soon" page. ` +
+    "Writes, such as orders, always go through.",
 
   /** While the load balancer sheds nothing. */
   isAvailable(state) {
@@ -60,6 +60,6 @@ export const shedBrowsing: Choice = {
   notes: [
     "Visitors who are turned away may leave, or come back later. The simulator does not model them coming back.",
     "It stays on until you stop it, also after the problem is gone.",
-    "Turned-away views count as failed requests, so the error rate goes up while it is on.",
+    "Turned-away views count as failed requests, so the error rate stays above zero while it is on, even when everything else works.",
   ],
 };

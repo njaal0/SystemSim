@@ -121,7 +121,10 @@ export function App() {
     <div className="app">
       <header className="app__header">
         <h1 className="app__title">SystemSim</h1>
-        <p className="app__tagline">See how software systems behave under load, failure and growth.</p>
+        <p className="app__tagline">
+          {/* A box of its own, so App.css can hide it when the paragraph gets too narrow. */}
+          <span className="app__tagline-text">See how software systems behave under load, failure and growth.</span>
+        </p>
         {/* Only on the simulator: picking a scenario on the assumptions page would reset the run unseen. */}
         {view === "simulator" && (
           <ScenarioPicker

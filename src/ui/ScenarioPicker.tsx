@@ -1,5 +1,6 @@
-// The scenario picker: a compact segmented control in the top bar, one
-// button per built-in scenario. Picking another scenario loads it at tick 0.
+// The scenario picker: compact buttons in the top bar, one per built-in
+// scenario. They wrap (a grid on a phone, a row from 48em; see App.css), so
+// more scenarios need no change here. Picking another scenario loads it at tick 0.
 // Picking the one already loaded does nothing, so a stray click cannot wipe
 // the run; Reset restarts it.
 //
@@ -24,14 +25,14 @@ export function ScenarioPicker({ scenarios, currentId, onPick }: ScenarioPickerP
       <h2 id="picker-heading" className="visually-hidden">
         Scenario
       </h2>
-      <ul className="picker segmented" role="list">
+      <ul className="picker" role="list">
         {scenarios.map((scenario) => {
           const summaryId = `scenario-summary-${scenario.id}`;
           return (
             <li key={scenario.id} className="picker__item">
               <button
                 type="button"
-                className="picker__button segmented__option"
+                className="picker__button"
                 aria-pressed={scenario.id === currentId}
                 aria-describedby={summaryId}
                 title={scenario.summary}

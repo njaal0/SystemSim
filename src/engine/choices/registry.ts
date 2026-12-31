@@ -11,6 +11,8 @@ import { addDatabaseIndex } from "./addDatabaseIndex.ts";
 import { addReadReplica } from "./addReadReplica.ts";
 import { restartCache } from "./restartCache.ts";
 import { shedBrowsing } from "./shedBrowsing.ts";
+import { skipAbandonedRequests } from "./skipAbandonedRequests.ts";
+import { stopRetries } from "./stopRetries.ts";
 import { stopShedding } from "./stopShedding.ts";
 import type { Choice } from "./types.ts";
 import { upgradeDatabase } from "./upgradeDatabase.ts";
@@ -25,6 +27,8 @@ const REGISTRY: Readonly<Record<string, Choice>> = Object.freeze({
   [shedBrowsing.id]: shedBrowsing,
   [stopShedding.id]: stopShedding,
   [restartCache.id]: restartCache,
+  [stopRetries.id]: stopRetries,
+  [skipAbandonedRequests.id]: skipAbandonedRequests,
 });
 
 /** Ids of all registered choices. */

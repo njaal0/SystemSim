@@ -40,7 +40,7 @@ interface AssumptionSection {
 export const ASSUMPTIONS_INTRO =
   "SystemSim is a simplified model. It shows how a system behaves under load and failure, and why, " +
   "but its numbers are not measurements. This page lists what the model assumes and what it leaves out. " +
-  "The model knows only two kinds of request: reads (\"Browse products\") and writes (\"Place order\"). " +
+  "The model knows only two kinds of request: reads (such as \"Browse products\") and writes (such as \"Place order\"). " +
   "Each entry names where it is written down in the source code: an architecture decision record (ADR) " +
   "or the project notes.";
 
@@ -216,12 +216,13 @@ export const ASSUMPTION_SECTIONS: readonly AssumptionSection[] = [
       },
       {
         id: "free-timeouts",
-        heading: "Work for a request that timed out is free",
+        heading: "Work for a request that timed out is free by default",
         text:
-          "A server never wastes time on a request whose caller has already given up. So retries add load and " +
-          "slow recovery, but a retry storm, where retries keep a system down by themselves, cannot happen yet.",
+          "Normally a server here wastes no time on a request whose caller has given up. A scenario can make its " +
+          "database waste some, and then retries can keep it down by themselves (a retry storm). Even then, only " +
+          "requests that do not fit in the queue cost work, so the waste is understated.",
         source: "ADR 0002",
-        sourcePhrase: "Timed-out work is free",
+        sourcePhrase: "Timed-out work is free by default",
       },
       {
         id: "single-hop-retries",
@@ -292,6 +293,15 @@ export const ASSUMPTION_SECTIONS: readonly AssumptionSection[] = [
           "often try again a little later.",
         source: "ADR 0002",
         sourcePhrase: "Visitors turned away by load shedding never come back later.",
+      },
+      {
+        id: "no-contention",
+        heading: "Buyers never compete for the same seat",
+        text:
+          "In a real ticket sale, many people try to buy the same few seats, and the database makes them wait for " +
+          "each other. Here every purchase costs the same, so a real sale would be harder on the database.",
+        source: "ADR 0002",
+        sourcePhrase: "Requests never compete for the same data: no row locks and no contention.",
       },
     ],
   },

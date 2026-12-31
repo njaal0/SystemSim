@@ -22,6 +22,9 @@ const DB_CAPACITY_2_CORES = 2 / 0.0087;
 interface ShopOptions {
   appServers?: number;
   dbCores?: number;
+  /** How much of a timed-out query's work the db still does. */
+  abandonedWorkShare?: number;
+  dbTimeoutMs?: number;
   /** Retries on the edge into the db (app -> db, or cache -> db). */
   retries?: number;
   /** Put a cache between app and db. */
@@ -33,11 +36,16 @@ interface ShopOptions {
 /** A loaded online shop: LB -> app -> (cache ->) db. Default load: 600 rps, 90% reads. */
 function shop(options: ShopOptions = {}): SimState {
   const { appServers = 2, dbCores = 2, retries = 0, withCache = false, durationTicks = 200 } = options;
+  const { abandonedWorkShare = 0, dbTimeoutMs = 5_000 } = options; // the db's defaults
   const users = options.users ?? { pattern: "steady", users: 600 };
   const nodes: Array<{ id: string; type: string; config: Record<string, unknown> }> = [
     { id: "lb", type: "loadBalancer", config: {} },
     { id: "app", type: "appServer", config: { servers: appServers, serviceTimeMs: { read: 2, write: 4 } } },
-    { id: "db", type: "database", config: { cores: dbCores, serviceTimeMs: { read: 8, write: 15 } } },
+    {
+      id: "db",
+      type: "database",
+      config: { cores: dbCores, serviceTimeMs: { read: 8, write: 15 }, timeoutMs: dbTimeoutMs, abandonedWorkShare },
+    },
   ];
   const edges: Array<{ from: string; to: string; retries?: number }> = [{ from: "lb", to: "app" }];
   if (withCache) {
@@ -252,10 +260,11 @@ describe("step: behaviour 3, a saturated database caps throughput", () => {
 });
 
 describe("step: behaviour 6, retries add load to a failing component", () => {
-  // In this model, timed-out work never occupies a server (ADR 0002 item 7),
-  // so a retry is a free second chance at idle capacity. Retries therefore
+  // By default timed-out work never occupies a server (ADR 0002 item 7), so a
+  // retry is a free second chance at idle capacity. Here retries therefore
   // never lower goodput; their costs are extra load, slower recovery and
-  // higher latency. A retry storm cannot happen yet (ADR 0002, consequences).
+  // higher latency. With wasted work they can cause a retry storm: see the
+  // next group.
 
   it("retries add load but not capacity", () => {
     const without = last(run(shop({ retries: 0 }), 100).metrics);
@@ -345,6 +354,85 @@ describe("step: behaviour 6, retries add load to a failing component", () => {
   });
 });
 
+describe("step: retry storm (metastable failure)", () => {
+  // A 4-core db (about 460 rps) at 80% load runs at half speed during ticks
+  // 20 to 39, then at full speed again. Without retries 80% always fits. With
+  // 3 retries, failing requests arrive up to 4 times: up to 320% of capacity.
+  //
+  // The timeout is 1 s. It decides how much the queue can hold (H, ADR 0002
+  // item 7): with the default 5 s, the queue of a db back at full speed has
+  // room for the whole wave of retries. Then nothing fails, so nothing is
+  // retried, and the storm ends (the last test).
+  const LOAD = 0.8 * 2 * DB_CAPACITY_2_CORES;
+  const SLOW_FROM = 20;
+  const HEALTHY_AGAIN = 40;
+  const TICKS = 300;
+
+  interface SlowdownOptions {
+    retries: number;
+    abandonedWorkShare: number;
+    dbTimeoutMs?: number;
+    slowed?: boolean;
+  }
+
+  function slowdown(options: SlowdownOptions): TickMetrics[] {
+    const users: UserPattern = { pattern: "steady", users: LOAD };
+    const start = shop({ dbTimeoutMs: 1_000, ...options, dbCores: 4, users, durationTicks: TICKS });
+    const before = run(start, SLOW_FROM);
+    const factor = options.slowed === false ? 1 : 0.5;
+    const slow = run(withHealth(before.state, "db", { status: "degraded", factor }), HEALTHY_AGAIN - SLOW_FROM);
+    const after = run(withHealth(slow.state, "db", { status: "up", factor: 1 }), TICKS - HEALTHY_AGAIN);
+    return [...before.metrics, ...slow.metrics, ...after.metrics];
+  }
+
+  it("with retries and wasted work, the outage outlives its cause", () => {
+    const metrics = slowdown({ retries: 3, abandonedWorkShare: 0.5 });
+    const final = last(metrics);
+    expect(metrics[SLOW_FROM - 1]!.errorRate).toBeLessThan(1e-6);
+    // 260 ticks after the db got its full speed back, nothing works: the db
+    // spends all of it on requests nobody is waiting for.
+    expect(node(final, "db").health.status).toBe("up");
+    expect(final.errorRate).toBeGreaterThan(0.99);
+    expect(node(final, "db").wastedShare).toBeCloseTo(1, 6);
+    // User traffic never changed; the retries keep the db overloaded.
+    expect(final.offeredRps.total).toBeCloseTo(LOAD, 6);
+    expect(node(final, "db").utilisation).toBeCloseTo(4 * 0.8, 6);
+  });
+
+  it.each([
+    ["without retries", { retries: 0, abandonedWorkShare: 0.5 }],
+    ["when timed-out work is free", { retries: 3, abandonedWorkShare: 0 }],
+  ])("%s, the same slowdown hurts but recovers by itself", (_, options) => {
+    const metrics = slowdown(options);
+    expect(Math.max(...metrics.map((m) => m.errorRate))).toBeGreaterThan(0.1);
+    const final = last(metrics);
+    expect(final.errorRate).toBeLessThan(1e-6);
+    expect(final.completedRps).toBeCloseTo(LOAD, 3);
+    expect(node(final, "db").backlog).toBeLessThan(1e-6);
+  });
+
+  it("does not start by itself: without the slowdown, the same system stays healthy", () => {
+    const metrics = slowdown({ retries: 3, abandonedWorkShare: 0.5, slowed: false });
+    expect(Math.max(...metrics.map((m) => m.errorRate))).toBeLessThan(1e-6);
+  });
+
+  it("reports wastedShare only on a node that wastes work, and only while it does", () => {
+    const storm = slowdown({ retries: 3, abandonedWorkShare: 0.5 });
+    expect(node(storm[SLOW_FROM - 1]!, "db")).not.toHaveProperty("wastedShare");
+    expect(node(last(storm), "db")).toHaveProperty("wastedShare");
+    expect(node(last(storm), "app")).not.toHaveProperty("wastedShare");
+    for (const tick of slowdown({ retries: 3, abandonedWorkShare: 0 })) {
+      expect(node(tick, "db")).not.toHaveProperty("wastedShare");
+    }
+  });
+
+  it("ends with the slowdown when a long timeout gives the queue room for every retry", () => {
+    const metrics = slowdown({ retries: 3, abandonedWorkShare: 0.5, dbTimeoutMs: 5_000 });
+    expect(metrics[HEALTHY_AGAIN - 1]!.errorRate).toBeGreaterThan(0.99);
+    expect(last(metrics).errorRate).toBeLessThan(1e-6);
+  });
+});
+
 describe("step: behaviour 7, determinism", () => {
   // A busy run: daily waves that overload the database, a cache and retries.
   const busy = (): SimState =>
@@ -426,6 +514,7 @@ describe("step: conservation over a run", () => {
     ["without retries", { retries: 0 }],
     ["with retries", { retries: 3 }],
     ["with a cache and retries", { retries: 2, withCache: true }],
+    ["with retries and wasted work", { retries: 3, abandonedWorkShare: 0.5 }],
   ])("holds %s", (_, options) => {
     const { metrics, state } = eventfulRun(options);
     expectConserved(metrics, state);

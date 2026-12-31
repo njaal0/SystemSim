@@ -14,10 +14,12 @@ SystemSim is a browser-based simulator of a small web system: a load balancer, a
 
 It is a pure simulator, not a game: there are no scores, no winning and no random events for drama. It is meant to teach. Every choice has consequences that could happen in a real system, and most have a cost or a side effect as well as a benefit.
 
-Both scenarios use an online shop, where reads are "Browse products" and writes are "Place order":
+Three scenarios use an online shop, where reads are "Browse products" and writes are "Place order". Ticket release is a ticket shop, with "Browse events" and "Buy tickets":
 
 - **Cold cache.** Steady high load. After about 20 seconds of playback the cache fails and exposes a database that is too small to serve the shop on its own. Restarting the cache, turning away some browsing, adding a read replica and upgrading the database each help in a different way. Adding app servers does not help.
 - **Growing pains.** The shop grows from 1,000 to 20,000 users over about six months. The database becomes the bottleneck. More app servers do not help; an index, a cache, a read replica or a bigger database each do, with different costs and side effects.
+- **Ticket release.** Tickets for a big concert go on sale, and 2,000 users become 30,000 at once. Both the app servers and the database are too small, so fixing one leaves the other as the limit. More app servers with a bigger database get through the sale if they are in place before it opens. With a cache instead, they do too, but the cache also needs time to warm up first.
+- **Retry storm.** A backup job slows the shop's database down for 20 seconds. The app servers retry every request that times out, and the database spends time on requests nobody is waiting for any more, so the outage goes on after the database is back at full speed. Stopping the retries, skipping abandoned requests or a bigger database ends it. So does turning away browsing for at least a few seconds once the slowdown is over. Adding app servers does not help.
 
 A visit takes a few minutes. Pick a scenario and press play, and watch the diagram and graphs. Make a choice when something goes wrong; it applies on the next tick and shows up in the diagram and as a marker on the graphs. When the run ends, a run summary puts your run next to the same scenario played with no choices.
 
@@ -76,7 +78,7 @@ The exact types, the scenario format and the component contract are in [docs/des
 - **The engine runs on the main thread.** A tick takes well under a millisecond for these scenarios, so a Web Worker would add complexity for no visible gain. The message API keeps that move cheap if it is ever needed.
 - **Illustrative numbers.** Capacities and prices show trade-offs; they are not benchmarks or cloud quotes. Effects the engine cannot measure honestly, such as stale data from a replica, are shown as written notes, not invented scores.
 - **The assumptions page.** Every known simplification is listed in plain English in the app at [/#assumptions](https://systemsim.njaalnordal.no/#assumptions). A test checks that page against the ADRs: each simplification in ADR 0002's list needs exactly one entry on the page, and each named consequence in ADR 0004 must be marked as covered or not relevant to visitors. So a simplification added to ADR 0002 fails the tests until it reaches the page.
-- **Known gaps.** Timed-out work costs a server nothing, so retries slow recovery but cannot yet cause a retry storm; that has to be modelled before a retry-storm scenario. Choices also take effect at once, with no provisioning delay or failover. The full list of follow-ups is in [CLAUDE.md](CLAUDE.md#known-follow-ups).
+- **Known gaps.** Timed-out work costs a server nothing unless a scenario says so for its database, as Retry storm does. Choices also take effect at once, with no provisioning delay or failover. The full list of follow-ups is in [CLAUDE.md](CLAUDE.md#known-follow-ups).
 
 ## Running it
 

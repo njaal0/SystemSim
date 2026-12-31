@@ -42,6 +42,7 @@ function numbersOf(result: ComponentStepResult<unknown>): Array<[string, number]
     ["latency.write.p99Ms", result.latency.write.p99Ms],
     ["utilisation", result.utilisation],
     ["backlog", result.backlog],
+    ["wastedShare", result.wastedShare ?? 0],
   ];
 }
 
@@ -54,10 +55,11 @@ function expectFiniteAndNonNegative(result: ComponentStepResult<unknown>): void 
 
 /**
  * Configs checked besides the defaults, for settings that change how a type
- * handles requests (e.g. load shedding), so they keep the contract too.
+ * handles requests (load shedding, work wasted on abandoned requests), so they keep the contract too.
  */
 const EXTRA_CONFIGS: Readonly<Record<string, readonly object[]>> = {
   loadBalancer: [{ shedReadShare: 0.6 }],
+  database: [{ abandonedWorkShare: 0.5 }],
 };
 
 /** Every registered type with its default config, then its extra configs. */
@@ -238,6 +240,12 @@ describe.each(CASES)("component contract: %s %j", (name, input) => {
         expect(p99Ms, where).toBeLessThanOrEqual(timeoutMs as number);
         expect(p50Ms, where).toBeLessThanOrEqual(p99Ms);
       }
+    }
+  });
+
+  it("never wastes more than its whole capacity", () => {
+    for (const { health, arrivals, state, label } of cases) {
+      expect(step(arrivals, health, state).wastedShare ?? 0, `${health.status}, ${label}`).toBeLessThanOrEqual(1);
     }
   });
 

@@ -11,6 +11,8 @@
 
 import coldCache from "./cold-cache.json";
 import growingPains from "./growing-pains.json";
+import retryStorm from "./retry-storm.json";
+import ticketRelease from "./ticket-release.json";
 
 /**
  * Playback assumption (see docs/design/step-1-engine-tasks.md): the UI plays
@@ -21,7 +23,7 @@ import growingPains from "./growing-pains.json";
 export const ASSUMED_TICKS_PER_SECOND = 3;
 
 /**
- * The illustrative latency target for the shop: an end-to-end p99 above this
+ * The illustrative latency target for every scenario: an end-to-end p99 above this
  * is "too slow" for a visitor. Used by the scenario checks.
  */
 export const LATENCY_TARGET_MS = 500;
@@ -93,6 +95,48 @@ const INTROS: Readonly<Record<string, ScenarioIntro>> = {
       "that point in the growth.",
     accuracy: "Capacities and prices are illustrative, not measured on a real system.",
   },
+  "ticket-release": {
+    setting:
+      "A ticket shop with 2,000 active users on a normal day. Reads are “Browse events” (8 in 10 requests) and " +
+      "writes are “Buy tickets”. Requests go through a load balancer to four app servers and one database.",
+    whatHappens:
+      "At tick 90 (30 seconds at normal speed) the sale opens and 30,000 users are active at once, fifteen times as " +
+      "many. At tick 210 the sale is over and traffic is back to normal. The time of the sale is known, so you can " +
+      "prepare before it opens or respond once it has. There are several ways to do either: add an app server " +
+      "(more than once if you like), add a cache, add a read replica, upgrade the database server or turn away " +
+      "some browsing (load shedding). Each has its own cost and side effects. You can make a choice whenever it is " +
+      "offered, and the event log records when you made it.",
+    watch:
+      "When the sale opens, compare the utilisation of the app servers with that of the database in the diagram.",
+    watchMore:
+      "A part that is over 100% cannot keep up. When more than one is, the one that can handle the fewest requests a " +
+      "second limits how many succeed. After each choice, look at whether the limit has " +
+      "gone or only moved to another part. The monthly cost shows what the system costs to keep running after the sale.",
+    timeScale: "One tick is one second of simulated traffic.",
+    accuracy: "Capacities and prices are illustrative, not measured on a real system.",
+  },
+  "retry-storm": {
+    setting:
+      "An online shop with 16,000 active users. Reads are “Browse products” (8 in 10 requests) and writes are “Place " +
+      "order”. Requests go through a load balancer to four app servers and one database. The app servers wait at most " +
+      "1 second for the database. If a request fails, they send it again, up to three times. The database does not " +
+      "know when they have stopped waiting, so it still spends some time on those requests.",
+    whatHappens:
+      "The load is steady, and the database is about 80% busy. At tick 60 (20 seconds at normal speed) a backup job " +
+      "slows the database down to half speed. At tick 80 the job is done and the database is back at full speed. " +
+      "There are several ways to respond: stop automatic retries, skip abandoned requests, turn away some browsing " +
+      "(load shedding), upgrade the database server or add an app server. Each has its own cost and side effects. " +
+      "You can make a choice whenever it is offered, and the event log records when you made it.",
+    watch:
+      "Watch the retries on the arrow into the database, and what happens to the errors when the database is back at " +
+      "full speed.",
+    watchMore:
+      "The number of users never changes, so anything above the first attempts on that arrow is retries. While the " +
+      "database spends time on requests that had already timed out, its box says how much of its capacity that takes. " +
+      "Product page views that the load balancer turns away count as errors on the error graph.",
+    timeScale: "One tick is one second of simulated traffic.",
+    accuracy: "Capacities and prices are illustrative, not measured on a real system.",
+  },
 };
 
 function introFor(id: string): ScenarioIntro {
@@ -105,7 +149,7 @@ function introFor(id: string): ScenarioIntro {
  * Cold cache comes first: it goes wrong fastest, so it suits a first-time
  * visitor best.
  */
-export const scenarios: readonly ScenarioEntry[] = [coldCache, growingPains].map((scenario) => ({
+export const scenarios: readonly ScenarioEntry[] = [coldCache, growingPains, ticketRelease, retryStorm].map((scenario) => ({
   id: scenario.id,
   title: scenario.title,
   summary: scenario.summary,

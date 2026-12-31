@@ -37,7 +37,7 @@ function indexNode(node: string, config: DatabaseConfig): Operation {
 export const addDatabaseIndex: Choice = {
   id: ID,
   label: "Add a database index",
-  description: "Index the columns the shop searches by, so reads no longer scan whole tables.",
+  description: "Index the columns the app searches by, so reads no longer scan whole tables.",
 
   /**
    * Once only: a second index on the same columns would do nothing. Tracked

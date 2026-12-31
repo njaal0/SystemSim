@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { database, DatabaseConfigSchema, type DatabaseConfig } from "./database.ts";
 import type { QueueState } from "./mixedQueue.ts";
+import { totalRate } from "./rates.ts";
 import type { ComponentHealth, Rates } from "./types.ts";
 
 const UP: ComponentHealth = { status: "up", factor: 1 };
@@ -123,6 +124,30 @@ describe("database", () => {
     expect(DatabaseConfigSchema.safeParse({ index: true }).success).toBe(false);
     expect(DatabaseConfigSchema.safeParse({ storageGb: 0 }).success).toBe(false);
     expect(DatabaseConfigSchema.parse({}).storageGb).toBe(100);
+    expect(DatabaseConfigSchema.parse({}).abandonedWorkShare).toBe(0);
+    expect(DatabaseConfigSchema.safeParse({ abandonedWorkShare: 0.9 }).success).toBe(true);
+    expect(DatabaseConfigSchema.safeParse({ abandonedWorkShare: 0.91 }).success).toBe(false);
+    expect(DatabaseConfigSchema.safeParse({ abandonedWorkShare: -0.1 }).success).toBe(false);
+  });
+
+  it("serves less in an overload when it works on abandoned queries, and reports the waste", () => {
+    // S = 12.5 ms: 2 cores serve 160 rps, and 400 rps arrive.
+    const overload = { read: 200, write: 200 };
+    const wasteful = DatabaseConfigSchema.parse({ ...config, abandonedWorkShare: 0.5 });
+    const free = step(overload);
+    const wasting = step(overload, UP, wasteful);
+    expect(free.wastedShare).toBe(0);
+    expect(wasting.wastedShare).toBeGreaterThan(0);
+    expect(totalRate(wasting.served)).toBeLessThan(totalRate(free.served));
+    expect(wasting.backlog).toBe(free.backlog);
+    // The waste is shared by both classes: they are in the same queue.
+    expect(wasting.served.read).toBeCloseTo(wasting.served.write, 6);
+  });
+
+  it("does not waste anything below capacity or when down", () => {
+    const wasteful = DatabaseConfigSchema.parse({ ...config, abandonedWorkShare: 0.5 });
+    expect(step({ read: 100, write: 20 }, UP, wasteful)).toEqual(step({ read: 100, write: 20 }));
+    expect(step({ read: 100, write: 20 }, DOWN, wasteful).wastedShare).toBe(0);
   });
 
   it("has a positive cost that grows with cores", () => {

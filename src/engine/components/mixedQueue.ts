@@ -92,6 +92,8 @@ interface MixedQueueInput {
   readonly tickSeconds: number;
   /** Request timeout in ms. */
   readonly timeoutMs: number;
+  /** Share of a timed-out request's work the servers still do; see `QueueTickInput`. Default 0. */
+  readonly abandonedWorkShare?: number;
 }
 
 export interface MixedQueueResult {
@@ -107,6 +109,8 @@ export interface MixedQueueResult {
   /** Uncapped utilisation. */
   readonly utilisation: number;
   readonly backlog: number;
+  /** Share of the capacity spent on requests that had already timed out, 0 to 1. */
+  readonly wastedShare: number;
 }
 
 /** Advances a mixed read/write queue by one tick. */
@@ -123,6 +127,7 @@ export function mixedQueueTick(input: MixedQueueInput): MixedQueueResult {
     backlog: state.backlog,
     tickSeconds: input.tickSeconds,
     timeoutMs: input.timeoutMs,
+    abandonedWorkShare: input.abandonedWorkShare ?? 0,
   });
 
   // No capacity: nothing is served, so there is no wait and no latency.
@@ -145,5 +150,6 @@ export function mixedQueueTick(input: MixedQueueInput): MixedQueueResult {
     latency: { read: classLatency(input.serviceTimeMs.read), write: classLatency(input.serviceTimeMs.write) },
     utilisation: result.utilisation,
     backlog: result.backlog,
+    wastedShare: result.wastedShare,
   };
 }

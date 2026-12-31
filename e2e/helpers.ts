@@ -19,7 +19,7 @@ export async function currentTick(page: Page): Promise<number> {
   return Number(match[1]);
 }
 
-export async function openScenario(page: Page, title: "Cold cache" | "Growing pains"): Promise<void> {
+export async function openScenario(page: Page, title: "Cold cache" | "Growing pains" | "Ticket release" | "Retry storm"): Promise<void> {
   await page.getByRole("button", { name: title }).click();
   await expect(page.getByRole("heading", { level: 2, name: `About ${title}` })).toBeVisible();
 }

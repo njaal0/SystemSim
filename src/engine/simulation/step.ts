@@ -414,6 +414,7 @@ function runFlow(state: SimState, offered: Rates): FlowResult {
       forwardedRps: totalRate(result.forwarded),
       utilisation: result.utilisation,
       backlog: result.backlog,
+      ...(result.wastedShare !== undefined && result.wastedShare > 0 ? { wastedShare: result.wastedShare } : {}),
       ...displayLatency(result.served, result.latency),
       health: node.health,
     };
